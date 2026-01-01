@@ -50,6 +50,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          path: tqr-core
+
+      - name: Checkout public tqr-packs catalog alongside tqr-core
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ format('{0}/tqr-packs', github.repository_owner) }}
+          ref: main
+          path: tqr-packs
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -57,21 +66,21 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install tqr-core with dev and runtime extras
-        working-directory: ${{ inputs.core_dir || '.' }}
+        working-directory: tqr-core
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,all]"
 
       - name: Run Ruff static lint
-        working-directory: ${{ inputs.core_dir || '.' }}
+        working-directory: tqr-core
         run: ruff check .
 
       - name: Run Mypy strict type check
-        working-directory: ${{ inputs.core_dir || '.' }}
+        working-directory: tqr-core
         run: mypy --strict --warn-unreachable src
 
       - name: Run Pytest suite
-        working-directory: ${{ inputs.core_dir || '.' }}
+        working-directory: tqr-core
         run: pytest --import-mode=importlib -q tests
 
   packaging-minimal-and-server-extras:
@@ -152,7 +161,9 @@ jobs:
 
       - name: Run 5-layer publish-audit --strict --require-allowlist
         working-directory: ${{ inputs.core_dir || '.' }}
-        run: tqr publish-audit --strict --require-allowlist . --json
+        run: |
+          rm -rf *.egg-info src/*.egg-info
+          tqr publish-audit --strict --require-allowlist . --json
 
       - name: Run Gate-0 security scan
         working-directory: ${{ inputs.core_dir || '.' }}

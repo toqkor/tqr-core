@@ -101,6 +101,8 @@ SKIP_DIRS = frozenset(
         ".pytest_cache",
         ".mypy_cache",
         ".ruff_cache",
+        ".hypothesis",
+        ".eggs",
         ".venv",
         "venv",
         "node_modules",
@@ -383,7 +385,7 @@ def _walk_repo_entries(target_dir: Path) -> tuple[list[Path], list[Path]]:
         dir_p = Path(dirpath)
         kept_dirs: list[str] = []
         for dname in sorted(dirnames):
-            if dname in SKIP_DIRS:
+            if dname in SKIP_DIRS or dname.endswith(".egg-info"):
                 continue
             cand = dir_p / dname
             if cand.is_symlink():
