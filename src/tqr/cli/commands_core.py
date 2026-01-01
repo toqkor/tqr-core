@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -31,17 +32,31 @@ from tqr.config import (
 from tqr.config import (
     utc_now_z as _utc_now_z,
 )
-from tqr.hooks import runner as hook_runner
 from tqr.identity import SUPPORTED_PACK_PROTOCOLS, validate_slug
 from tqr.kernel import get_kernel_backend_name
-from tqr.mcp import server as mcp_server_mod
-from tqr.protocols.gate0 import scan_text
-from tqr.protocols.ofs import validate_ofs_document
 from tqr.sdk.pack_manifest import load_pack_manifest
 from tqr.sdk.pack_manifest import (
     read_packs_lock as _read_packs_lock,
 )
 from tqr.sdk.registry import PackRegistry
+
+_LAZY_CORE_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "hook_runner": ("tqr.hooks.runner", None),
+    "mcp_server_mod": ("tqr.mcp.server", None),
+    "scan_text": ("tqr.protocols.gate0", "scan_text"),
+    "validate_ofs_document": ("tqr.protocols.ofs", "validate_ofs_document"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_CORE_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = target
+    mod = importlib.import_module(mod_name)
+    val = mod if attr_name is None else getattr(mod, attr_name)
+    globals()[name] = val
+    return val
 
 _DEFAULT_HOST_ADAPTERS: tuple[str, ...] = (
     "antigravity",
@@ -460,7 +475,7 @@ def cmd_install(
 def cmd_update(
     args: argparse.Namespace,
     config: TqrConfig,
-    _registry: PackRegistry,
+    registry: PackRegistry,
     stdout: TextIO,
 ) -> int:
     """First-class `tqr update` (--dry-run default, --apply, --check, --with-live-hosts, --json)."""
@@ -482,6 +497,7 @@ def cmd_update(
             check_only=check_only,
             with_live_hosts=with_live_hosts,
             validate_agy=validate_agy,
+            registry=registry,
         )
     except Exception as exc:
         _emit(
@@ -1561,12 +1577,14 @@ def cmd_gate0(
     stdout: TextIO,
 ) -> int:
     """Scan text or file(s) against Gate-0 core invariants and dynamic pack rules."""
+    from tqr.hooks import runner as hook_runner
     from tqr.hooks.middleware import (
         _is_code_only_violation,
         _is_doc_or_test_target,
         _rule_applies_to_hook_context,
         _targets_public_publish_asset,
     )
+    from tqr.protocols.gate0 import scan_files_batch, scan_text
 
     as_json = bool(getattr(args, "json", False))
     allow_loopback = bool(getattr(args, "allow_loopback", False))
@@ -1588,22 +1606,25 @@ def cmd_gate0(
     else:
         target = Path(str(args.target or ".")).expanduser()
         files: list[Path] = []
+        allowed_exts = {".py", ".md", ".toml", ".yaml", ".yml", ".json", ".js", ".html"}
         if target.is_file():
             files = [target]
         elif target.is_dir():
-            files = sorted(
-                p
-                for p in target.rglob("*")
-                if p.is_file()
-                and p.suffix in {".py", ".md", ".toml", ".yaml", ".yml", ".json", ".js", ".html"}
-                and ".git" not in p.parts
-                and "__pycache__" not in p.parts
-            )
+            for dirpath, dirnames, filenames in os.walk(target):
+                dirnames[:] = [
+                    d for d in sorted(dirnames) if d not in {".git", "__pycache__"}
+                ]
+                dir_p = Path(dirpath)
+                for fname in sorted(filenames):
+                    cand = dir_p / fname
+                    if cand.suffix in allowed_exts and cand.is_file():
+                        files.append(cand)
+            files.sort()
+
+        batch_items: list[tuple[Path, bool]] = []
+        scoped_rules_list: list[list[Any] | None] = []
+        path_meta: list[tuple[Path, str, bool]] = []
         for file_path in files:
-            try:
-                content = file_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
             path_posix = file_path.as_posix()
             scoped_rules = [
                 rule
@@ -1622,11 +1643,19 @@ def cmd_gate0(
                 if allow_loopback
                 else (not _targets_public_publish_asset({"Path": path_posix}))
             )
-            hits = scan_text(
-                content,
-                allow_loopback=file_allow_loopback,
-                extra_rules=scoped_rules or None,
-            )
+            batch_items.append((file_path, file_allow_loopback))
+            scoped_rules_list.append(scoped_rules or None)
+            path_meta.append((file_path, path_posix, file_allow_loopback))
+
+        batch_results = scan_files_batch(
+            batch_items,
+            extra_rules_per_file=scoped_rules_list,
+        )
+        for (file_path, path_posix, file_allow_loopback), (read_ok, hits) in zip(
+            path_meta, batch_results, strict=True
+        ):
+            if not read_ok or not hits:
+                continue
             is_doc_or_test = _is_doc_or_test_target([path_posix])
             for hit in hits:
                 hit_dict = _to_jsonable(hit)
@@ -1717,6 +1746,8 @@ def cmd_ofs_validate(
     stdout: TextIO,
 ) -> int:
     """Validate an Open Factory Spec (`ofs/v1`) `factory.yaml` file."""
+    from tqr.protocols.ofs import validate_ofs_document
+
     as_json = bool(getattr(args, "json", False))
     target = Path(str(getattr(args, "path", "factory.yaml"))).expanduser().resolve()
     report = validate_ofs_document(target)
@@ -1740,6 +1771,8 @@ def cmd_mcp(
     stdout: TextIO,
 ) -> int:
     """Delegate to `tqr.mcp.server:main`."""
+    from tqr.mcp import server as mcp_server_mod
+
     mcp_args = list(getattr(args, "mcp_args", []) or [])
     return mcp_server_mod.main(mcp_args, stdout=stdout, config=config, registry=registry)
 
@@ -1751,6 +1784,8 @@ def cmd_hook(
     stdout: TextIO,
 ) -> int:
     """Delegate to `tqr.hooks.runner:main`."""
+    from tqr.hooks import runner as hook_runner
+
     hook_args = list(getattr(args, "hook_args", []) or [])
     return hook_runner.main(hook_args, stdout=stdout, config=config, registry=registry)
 

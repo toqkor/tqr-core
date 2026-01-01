@@ -6,7 +6,29 @@ Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`,
 
 ## [Unreleased]
 
-* Ready for continuous `tqr-maintenance` 6-vector drift monitoring and `tqr-genesis` `ConformanceBench v2` gating.
+### Added
+
+* **Batch Pure-Safe Rust Stdio RPC Accelerators (`Opcodes 13..17`, `rust/tqr_core_rs`, `tqr.kernel.rust_bridge`):** Added five zero-dependency, `#![forbid(unsafe_code)]` batch stdio accelerators (`13` `apply_tx_batch_rpc`, `14` `publish_audit_scan_rpc`, `15` `gate0_scan_batch_rpc`, `16` `verify_wal_chain_rpc`, `17` `batch_hash_and_collect_rpc`) wired via single-line `dispatch_inner` arms (preserving the `12`-export `KernelBackend` contract) with matching `try_rust_*` Python helpers and 100% bit-exact pure-Python stdlib fallbacks.
+* **Deferred CLI Pack Registry (`tqr.sdk.registry.LazyPackRegistry`):** Added `LazyPackRegistry` for `--version` and built-in `CORE_COMMANDS` in `tqr.cli.main:main()`, skipping eager `register_cli_commands` and running pack discovery lazily on first access while leaving direct `build_parser()` calls unchanged (`tqr --version` `~7.3x` faster at `253 ms`; `tqr update --dry-run --json` `274 ms`).
+* **Batch Gate-0 Scanner & Optional Generation Verification (`tqr.protocols.gate0.scan_files_batch`, `tqr.lifecycle.generations.list_generations`):** Added `scan_files_batch()` backed by Opcode `15` (`38.5x` faster than Python fallback on `tqr-core`) and optional `verify: bool = True` on `list_generations()` (`127x` faster with `verify=False` in `_probe_core_generations_wal`).
+
+### Changed
+
+* **Dual-Kernel Selector & Vectorized Packing (`tqr.kernel.rust_bridge`):** Cached `sys.modules.get("tqr_core_rs")`, `sys.path`-keyed negative imports, and `(pid, env)` resolved stdio backends (`get_kernel()` `1.70 ms -> 0.004 ms`, `425x` faster), and vectorized `_pack_f64_list` via single-call `struct.pack`.
+* **5-Layer Publish Audit Firewall (`tqr.lifecycle.publish_audit`):** Wired Opcode `14` (`10.9x` faster on 2,458-file umbrella audit `70.0s -> 6.4s`; `8.4x` faster on `tqr-core` `11.5s -> 1.36s`), reusing Layer 5 Markdown findings and `.py` suspect pre-filtering; added `@lru_cache` token hashing and single-parse `PUBLISH_ALLOWLIST.toml` in the Python fallback.
+* **Transactional Engine, Generations & Adapt Pipeline (`tqr.lifecycle.{transactions,generations}`, `tqr.installer.{planner,updater}`, `tqr.mcp.server`):** Wired Opcode `16` O(1)-RAM `64 KiB` streaming `wal.jsonl` verification with seamless Python resume (`8.5x` faster on 29 MB / 60k-line WAL, `1563 ms -> 185 ms`), pre-resolved `legacy_guard_paths` with parent realpath memoization, batched commit-tail WAL records into a single `fsync`, wired Opcode `17` across `verify_skills_lock` (`5.3x` faster), `verify_generation_merkle`, and `adapt_workspace` (`9.5x` faster dry-run, eliminating duplicate frontmatter splits and duplicate `hooks.json` renders), and passed `registry` from `cmd_update` to `run_update()` so `PackRegistry.discover()` never runs twice (`tqr update --apply --with-live-hosts --json` `250.0s -> 5.87s -> 4.50s min / 4.76s med`, `55.5x` total).
+* **QLOOM, QUIPU, Gate-0, Config Validation & Palace PPR (`tqr.protocols.{qloom,quipu,gate0}`, `tqr.config`, `tqr.palace.graph`):** Added O(NM) pre-normalized exact/ancestor hash indexing in `check_bernstein_disjoint()` (`40.9x` faster on 150 tasks, `2760 ms -> 67 ms`), routed scalar SHA-256 hashing in `quipu.py`/`qloom.py` directly to OpenSSL-backed `hashlib.sha256` (`277x` faster on 200-record `verify_quipu_chain`), added `@lru_cache` regex compilation + ASCII BiDi fast-skip + pre-filter regex in `gate0.py`, added pure-stdlib Draft 2020-12 fast-path and cached `Draft202012Validator` in `validate_config_dir()` (`35.9x` cold / `51.0x` warm), delegated `PalaceGraph.ppr_traverse()` to Opcode `7` (`4.6x` faster), and converted heavy top-level imports in `commands_core.py`/`commands_extended.py` to lazy local imports with `__getattr__` fallbacks.
+
+### Fixed
+
+* **Recursive Homeostasis Probe & Repeated AST Genotype Scans (`tqr.evolution.{homeostasis,genetics}`):** Added a thread-local re-entrancy guard in `evaluate_homeostasis()` to stop recursive 2x self-calls during `check_all_services()` and added `(resolved_dir, max_mtime_ns, file_count, total_size)` caching in `extract_pack_genotype()` and `extract_core_genotype()` (`14.88s -> 2.44s cold / 1.16s warm`, `6.1x / 12.9x` faster).
+
+## [2.5.0] - 2026-12-28
+
+### Added
+
+* **High-VRAM GPU and TPU Compute Presets (`tqr.bridges.compute`):** Added vendor-neutral hardware-tier presets (`tpu_v5e`, `tpu_v6e`, `gpu_96gb_pro`, `gpu_80gb_high`) to `COLAB_EXECUTION_PRESETS`, extended `probe_colab_gcloud()` with CLI probe discovery, and added `validate_gateway_privacy_posture()` enforcing immutable `@sha256:` image pinning, zero prompt logging, double-capped device spend budgets, loopback-only binding, and fail-closed local fallback posture.
+* **Protocol Parity & Regression Coverage (`tests/`):** Updated version contracts to `2.5.0` and added unit tests covering high-VRAM/TPU presets and gateway privacy posture while preserving the `67`-module microkernel invariant.
 
 ## [2.4.0] - 2026-12-27
 

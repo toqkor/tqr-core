@@ -201,7 +201,7 @@ def _write_minimal_valid_config_dir(base_dir: Path, slug: str = "tqr") -> Path:
 
 
 def test_package_lazy_exports_and_version() -> None:
-    assert tqr.__version__ == "2.4.0"
+    assert tqr.__version__ == "2.5.0"
     assert tqr.BrandProfile is BrandProfile
     assert tqr.TqrConfig is TqrConfig
     assert tqr.PackInfo is PackInfo

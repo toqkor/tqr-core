@@ -755,3 +755,423 @@ def test_compute_guards_containers_profiles_vault_precedence_and_20k_skill_budge
     )
     assert isinstance(m_show, dict)
     assert m_show["result"]["structuredContent"]["found"] is True
+
+
+# ---------------------------------------------------------------------------
+# 7. Opcodes 14-17 Rust-vs-Python Parity & P0-P8 Performance Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_opcode14_publish_audit_rust_vs_python_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "audit_parity_repo"
+    repo.mkdir()
+    tok_codec = bytes.fromhex("73796e2d746578").decode("ascii")
+    cyr_word = "\u041f\u0440\u0438\u0432\u0456\u0442"
+    fake_secret = bytes.fromhex("6768705f41623132436433344566353647683738496a39304b6c").decode("ascii")
+    fake_entropy = bytes.fromhex("615a396b4c6d32507138527334547536567730587933").decode("ascii")
+    bad_xdg_path = bytes.fromhex("7e2f2e636f6e6669672f64656d6f2f646f6d61696e732f666f6f").decode("ascii")
+    bad_conda_path = bytes.fromhex("7e2f6d696e69636f6e6461332f62696e2f707974686f6e").decode("ascii")
+
+    (repo / "clean.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    (repo / "bad_code.py").write_text(
+        f'import tqr_pack_demo\nTOKEN = "{fake_secret}"\n'
+        f'api_key = "{fake_entropy}"\n'
+        f'SPLIT = "{tok_codec[:3]}" + "{tok_codec[3:]}"\n'
+        f'NOTE = "{cyr_word}"\n'
+        f'BAD_XDG = "{bad_xdg_path}"\n'
+        f'BAD_CONDA = "{bad_conda_path}"\n',
+        encoding="utf-8",
+    )
+    (repo / "docs.md").write_text(
+        "# Title\n\n"
+        "Diataxis register: explanation\n\n"
+        "```md\nDiataxis register: inside fence ignored\n<script>alert(1)</script>\n```\n\n"
+        "<script>alert(2)</script>\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    res_rust = run_publish_audit(repo, strict=True, require_allowlist=False)
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    res_py = run_publish_audit(repo, strict=True, require_allowlist=False)
+
+    assert res_rust.passed is False
+    assert res_rust.passed == res_py.passed
+    assert res_rust.files_scanned == res_py.files_scanned == 3
+    assert res_rust.layers == res_py.layers
+    rust_sigs = sorted((f.layer, f.rule_id, f.path, f.line, f.message) for f in res_rust.findings)
+    py_sigs = sorted((f.layer, f.rule_id, f.path, f.line, f.message) for f in res_py.findings)
+    assert rust_sigs == py_sigs
+    rule_ids = {f.rule_id for f in res_rust.findings}
+    assert {"SEC-001", "SEC-ENTROPY", "LANG-001", "PRIV-TOKEN", "PATH-XDG-001", "CLEAN-002", "DOC-001", "DOC-006"}.issubset(
+        rule_ids
+    )
+
+
+def test_opcode15_gate0_batch_rust_vs_python_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tqr.protocols.gate0 import scan_files_batch, scan_text
+
+    f_clean = tmp_path / "clean.py"
+    f_clean.write_text("x = 1 + 2\n", encoding="utf-8")
+    f_bad = tmp_path / "bad.py"
+    bidi = "\u202e"
+    f_bad.write_text(
+        f"# {bidi} hidden\n"
+        f"URL = 'http://' + '127' + '.0.0.1:8080'\n"
+        "HOST = 'local" + "host'\n"
+        "subprocess.run('ls', shell" + "=True)\n"
+        "el.inner" + "HTML = user_input\n"
+        "KEY = 'gh" + "p_1234567890abcdefghij12'\n",
+        encoding="utf-8",
+    )
+    f_missing = tmp_path / "does_not_exist.py"
+
+    extra = [{"rule_id": "CUSTOM-001", "pattern": r"user_input", "message": "Found user_input"}]
+    batch_spec = [(f_clean, False), (f_bad, False), (f_bad, True), (f_missing, False)]
+    extras = [extra, extra, None, None]
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    out_rust = scan_files_batch(batch_spec, extra_rules_per_file=extras)
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    out_py = scan_files_batch(batch_spec, extra_rules_per_file=extras)
+
+    assert len(out_rust) == len(out_py) == 4
+    for (ok_r, hits_r), (ok_p, hits_p) in zip(out_rust, out_py, strict=True):
+        assert ok_r == ok_p
+        assert [(h.rule_id, h.line, h.severity, h.message) for h in hits_r] == [
+            (h.rule_id, h.line, h.severity, h.message) for h in hits_p
+        ]
+    assert out_rust[0] == (True, [])
+    assert out_rust[3] == (False, [])
+    assert any(h.rule_id == "CWE_1333_TROJAN_BIDI" for h in out_rust[1][1])
+    assert any(h.rule_id == "CUSTOM-001" for h in out_rust[1][1])
+    # ASCII clean text skips BiDi kernel call and returns empty
+    assert scan_text("plain ascii text only\n") == []
+
+
+def test_opcode16_wal_verify_rust_vs_python_parity_and_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tqr.lifecycle.transactions import (
+        GENESIS_HASH,
+        append_wal_entry,
+        canonical_json,
+        sha256_bytes,
+        verify_wal_chain,
+    )
+
+    wal_path = tmp_path / "wal.jsonl"
+    for idx in range(5):
+        append_wal_entry(
+            wal_path,
+            tx_id=f"tx-{idx}",
+            action="WRITE_FILE",
+            target=tmp_path / f"f{idx}.txt",
+            details={"idx": idx},
+        )
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    ok_r, errs_r = verify_wal_chain(wal_path)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    ok_p, errs_p = verify_wal_chain(wal_path)
+    assert (ok_r, errs_r) == (ok_p, errs_p) == (True, [])
+
+    # Append a non-canonical (pretty-spaced, unsorted keys) valid entry -> exercises Rust mode==1 resume
+    lines = wal_path.read_text(encoding="utf-8").splitlines()
+    last_hash = json.loads(lines[-1])["entry_hash"]
+    payload = {
+        "action": "TX_COMMIT",
+        "details": {"ok": True},
+        "prev_hash": last_hash,
+        "seq": 6,
+        "target": str(tmp_path),
+        "timestamp": "2026-12-28T00:00:00Z",
+        "tx_id": "tx-resume",
+    }
+    entry_hash = sha256_bytes(canonical_json(payload).encode("utf-8"))
+    non_canonical_line = json.dumps({"tx_id": "tx-resume", **payload, "entry_hash": entry_hash}, indent=None)
+    with wal_path.open("a", encoding="utf-8") as fh:
+        fh.write(non_canonical_line + "\n")
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    ok_res_r, errs_res_r = verify_wal_chain(wal_path)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    ok_res_p, errs_res_p = verify_wal_chain(wal_path)
+    assert (ok_res_r, errs_res_r) == (ok_res_p, errs_res_p) == (True, [])
+
+    # Tampered entry -> identical errors
+    tampered_wal = tmp_path / "tampered.jsonl"
+    tampered_wal.write_text(
+        wal_path.read_text(encoding="utf-8").replace("tx-2", "tx-X", 1),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    t_r = verify_wal_chain(tampered_wal)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    t_p = verify_wal_chain(tampered_wal)
+    assert t_r == t_p
+    assert t_r[0] is False
+
+    # Empty WAL -> identical error
+    empty_wal = tmp_path / "empty.jsonl"
+    empty_wal.write_text("", encoding="utf-8")
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    e_r = verify_wal_chain(empty_wal)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    e_p = verify_wal_chain(empty_wal)
+    assert e_r == e_p
+    assert e_r[0] is False
+    assert GENESIS_HASH == "0" * 64
+
+
+def test_opcode17_skills_lock_generations_and_adapt_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from tqr.lifecycle.generations import list_generations, verify_generation_merkle
+    from tqr.lifecycle.transactions import ExecutionPlan, PlanAction, TransactionEngine
+    from tqr.mcp.server import verify_skills_lock
+
+    _home, cfg_dir, cfg = _make_workspace(tmp_path)
+    skills_dir = cfg.data_dir / "skills" / "demo"
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    ok_skill = skills_dir / "SKILL.md"
+    ok_skill.write_text("---\nname: demo\ndescription: ok\n---\n", encoding="utf-8")
+    tampered_skill = skills_dir / "BAD.md"
+    tampered_skill.write_text("tampered content", encoding="utf-8")
+
+    lock_doc = {
+        "schema_version": "1.0",
+        "skills": {
+            "demo/SKILL.md": {
+                "sha256": hashlib.sha256(ok_skill.read_bytes()).hexdigest(),
+                "target": str(ok_skill),
+            },
+            "demo/BAD.md": {
+                "sha256": "a" * 64,
+                "target": str(tampered_skill),
+            },
+            "demo/MISSING.md": {
+                "sha256": "b" * 64,
+                "target": str(skills_dir / "MISSING.md"),
+            },
+            "demo/ESCAPE.md": {
+                "sha256": "c" * 64,
+                "target": str(tmp_path / "outside_escape.md"),
+            },
+        },
+    }
+    (cfg.data_dir / "skills-lock.json").write_text(json.dumps(lock_doc), encoding="utf-8")
+
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    sl_rust = verify_skills_lock(cfg.data_dir)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    sl_py = verify_skills_lock(cfg.data_dir)
+    assert sl_rust == sl_py
+    assert sl_rust["verified_count"] == 1
+    assert len(sl_rust["missing"]) == 1
+    assert len(sl_rust["tampered"]) == 2
+
+    # Transaction generation commit (batched WAL tail) + verify_generation_merkle parity + list_generations(verify=False)
+    plan = ExecutionPlan(
+        operation="test-gen",
+        slug="tqr",
+        display_name="TQR",
+        config_dir=cfg_dir,
+        state_dir=cfg.state_dir,
+    )
+    plan.add(
+        PlanAction(
+            kind="write_file",
+            target=cfg.data_dir / "probe.txt",
+            content="hello",
+            mode=0o644,
+            description="Write probe file",
+        )
+    )
+    engine = TransactionEngine(
+        state_dir=cfg.state_dir,
+        config_dir=cfg_dir,
+        legacy_guard_paths=[cfg.legacy_ai_path],
+    )
+    tx_res = engine.execute(plan, dry_run=False, create_generation=True)
+    assert tx_res.committed is True
+    assert tx_res.generation is not None
+
+    gen_dir = cfg.state_dir / "generations" / tx_res.generation
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    vm_rust = verify_generation_merkle(gen_dir)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    vm_py = verify_generation_merkle(gen_dir)
+    assert vm_rust == vm_py
+    assert vm_rust[0] is True
+
+    gens_fast = list_generations(cfg.state_dir, verify=False)
+    assert len(gens_fast) == 1
+    assert gens_fast[0].manifest_valid is True
+
+
+def test_p1_to_p8_microkernel_optimizations_and_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tqr.cli import commands_extended as ext_mod
+    from tqr.cli.main import build_parser
+    from tqr.config import validate_config_dir
+    from tqr.evolution.genetics import extract_core_genotype, extract_pack_genotype
+    from tqr.evolution.homeostasis import _HOMEOSTASIS_REENTRANT_STATE, evaluate_homeostasis
+    from tqr.kernel import rust_bridge
+    from tqr.palace.graph import PalaceGraph
+    from tqr.protocols.qloom import WeaveTask, check_bernstein_disjoint
+    from tqr.protocols.quipu import format_quipu_record, verify_quipu_chain
+    from tqr.sdk.registry import LazyPackRegistry
+
+    _home, cfg_dir, cfg = _make_workspace(tmp_path)
+
+    # 1. Fast kernel lookup + vectorized _pack_f64_list
+    packed_f64 = rust_bridge._pack_f64_list([1.5, 2.5, 3.5])
+    assert len(packed_f64) == 4 + 3 * 8
+    assert rust_bridge._pack_f64_list([]) == b"\x00\x00\x00\x00"
+    k1 = get_kernel()
+    k2 = get_kernel()
+    assert k1.backend_name == k2.backend_name
+
+    # 2. LazyPackRegistry defers discovery until accessed; CLI --version works without discovering packs
+    lazy_reg = LazyPackRegistry(config=cfg)
+    assert lazy_reg._discovered is False
+    parser, _rcfg, _rreg = build_parser(config=cfg, registry=lazy_reg)
+    assert lazy_reg._discovered is False
+    assert isinstance(lazy_reg.list_packs(), list)
+    assert lazy_reg._discovered is True
+    assert parser is not None
+
+    # commands_extended lazy __getattr__ compatibility
+    assert ext_mod.PalaceGraph is PalaceGraph
+
+    # 3. Homeostasis re-entrancy guard + genotype mtime cache
+    _HOMEOSTASIS_REENTRANT_STATE.active = True
+    try:
+        re_res = evaluate_homeostasis(cfg, lazy_reg, persist=False)
+        assert re_res["reentrant_guard"] is True
+        assert re_res["ok"] is True
+    finally:
+        _HOMEOSTASIS_REENTRANT_STATE.active = False
+
+    core_g1 = extract_core_genotype(cfg, lazy_reg)
+    core_g2 = extract_core_genotype(cfg, lazy_reg)
+    assert core_g1.genotype_sha256 == core_g2.genotype_sha256
+    pack_dir = tmp_path / "sample_pack"
+    (pack_dir / "src").mkdir(parents=True)
+    (pack_dir / "pack.toml").write_text(
+        'pack_protocol = "harness-pack/v1.1"\nname = "sample-pack"\nversion = "1.0.0"\ntier = "public"\n',
+        encoding="utf-8",
+    )
+    (pack_dir / "src" / "mod.py").write_text("def hello(x: int = 1) -> int:\n    return x\n", encoding="utf-8")
+    pg1 = extract_pack_genotype(pack_dir)
+    pg2 = extract_pack_genotype(pack_dir)
+    assert pg1.genotype_sha256 == pg2.genotype_sha256
+
+    # 4. QLOOM Bernstein disjointness indexed check (disjoint + conflicts + globs)
+    disjoint_tasks = [
+        WeaveTask(task_id=f"t{i:03d}", read_set=frozenset({f"docs/r{i}.md"}), write_set=frozenset({f"src/m{i}.py"}))
+        for i in range(60)
+    ]
+    assert check_bernstein_disjoint(disjoint_tasks) == []
+    conflict_tasks = [
+        WeaveTask(task_id="a", write_set=frozenset({"src/core"}), read_set=frozenset({"docs/a.md"})),
+        WeaveTask(task_id="b", write_set=frozenset({"src/core/x.py"}), read_set=frozenset({"src/core/y.py"})),
+        WeaveTask(task_id="c", write_set=frozenset({"docs/*.md"})),
+    ]
+    conflicts = check_bernstein_disjoint(conflict_tasks)
+    assert [(c.task_a, c.task_b, c.conflict_type) for c in conflicts] == [
+        ("a", "b", "write_write"),
+        ("a", "b", "write_read"),
+        ("a", "c", "read_write"),
+    ]
+
+    # 5. QUIPU chain verification (direct hashlib, zero IPC)
+    records = []
+    prev = "0" * 64
+    for i in range(25):
+        rec = format_quipu_record({"seq": i, "val": f"item-{i}"}, prev_hash=prev)
+        prev = rec["record_hash"]
+        records.append(rec)
+    assert verify_quipu_chain(records) == (True, [])
+
+    # 6. validate_config_dir stdlib fast-path + cached jsonschema
+    assert validate_config_dir(cfg_dir) == []
+
+    # 7. PalaceGraph.ppr_traverse Rust vs Python parity
+    from tqr.palace.graph import PalaceTunnel, PalaceWing
+
+    g = PalaceGraph(
+        wings={
+            "alpha": PalaceWing(id="alpha", name="Alpha"),
+            "beta": PalaceWing(id="beta", name="Beta"),
+            "gamma": PalaceWing(id="gamma", name="Gamma"),
+        },
+        tunnels={
+            "t1": PalaceTunnel(id="t1", domain_a="alpha", domain_b="beta", weight=2.0, bidirectional=True),
+            "t2": PalaceTunnel(id="t2", domain_a="beta", domain_b="gamma", weight=1.0, bidirectional=False),
+        },
+    )
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "0")
+    ppr_r = g.ppr_traverse("alpha", alpha=0.85, iterations=30, top_k=3)
+    monkeypatch.setenv("TQR_FORCE_PY_KERNEL", "1")
+    ppr_p = g.ppr_traverse("alpha", alpha=0.85, iterations=30, top_k=3)
+    assert ppr_r["ranked_wings"] == ppr_p["ranked_wings"]
+
+
+def test_v250_high_vram_tpu_presets_and_gateway_privacy_posture() -> None:
+    from tqr.bridges.compute import (
+        COLAB_EXECUTION_PRESETS,
+        build_colab_runner_plan,
+        probe_colab_gcloud,
+        validate_gateway_privacy_posture,
+    )
+
+    assert "gpu_96gb_pro" in COLAB_EXECUTION_PRESETS
+    assert COLAB_EXECUTION_PRESETS["gpu_96gb_pro"]["vram_gb"] == 96.0
+    assert "tpu_v5e" in COLAB_EXECUTION_PRESETS
+    assert "tpu_v6e" in COLAB_EXECUTION_PRESETS
+    assert "gpu_80gb_high" in COLAB_EXECUTION_PRESETS
+
+    plan = build_colab_runner_plan("gpu_96gb_pro", cu_remaining=200.0, duration_min=30)
+    assert plan["allowed"] is True
+    assert plan["accelerator"] == "gpu-96gb-workstation"
+
+    probe = probe_colab_gcloud()
+    assert "colab_cli_available" in probe
+
+    good_gw = validate_gateway_privacy_posture(
+        {
+            "image_ref": "ghcr.io/example/gateway:v1.106.6@sha256:" + ("a" * 64),
+            "turn_off_message_logging": True,
+            "store_prompts_in_spend_logs": False,
+            "master_budget_usd": 50.0,
+            "device_budgets_usd": {"phone": 10.0, "workstation": 15.0, "apps": 25.0},
+            "bind_host": "127.0.0.1",
+            "local_fallbacks": [],
+        }
+    )
+    assert good_gw["passed"] is True
+
+    bad_gw = validate_gateway_privacy_posture(
+        {
+            "image_ref": "ghcr.io/example/gateway:latest",
+            "turn_off_message_logging": False,
+            "store_prompts_in_spend_logs": True,
+            "master_budget_usd": 20.0,
+            "device_budgets_usd": {"phone": 15.0, "workstation": 15.0},
+            "bind_host": "0.0.0.0",
+            "local_fallbacks": ["cloud-smart"],
+        }
+    )
+    assert bad_gw["passed"] is False
+    assert len(bad_gw["violations"]) >= 5

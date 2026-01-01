@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import fnmatch
+import functools
 import hashlib
 import importlib
 import json
@@ -23,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from tqr.kernel.rust_bridge import try_rust_publish_audit_scan
 from tqr.protocols.ofs import parse_fleet_repos_yaml as _parse_fleet_repos_yaml
 
 CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
@@ -70,6 +72,19 @@ CONDA_ENV_PATH_LEAK_RE = re.compile(
 )
 
 FORBIDDEN_PACK_IMPORT_PREFIXES: tuple[str, ...] = (
+    "harness_pack_",
+    "tqr_pack_",
+    "tqr_battery_",
+    "tqr_domain_",
+    "tqr_private_",
+    "tqr_genesis",
+    "tqr_pack_sdk",
+)
+_SUSPECT_PY_SUBSTRINGS: tuple[str, ...] = (
+    "_pack_",
+    "_battery_",
+    "_domain_",
+    "_private_",
     "harness_pack_",
     "tqr_pack_",
     "tqr_battery_",
@@ -263,6 +278,7 @@ class PublishAuditReport:
         }
 
 
+@functools.lru_cache(maxsize=131072)
 def _sha256_token(token: str) -> str:
     return hashlib.sha256(token.strip().lower().encode("utf-8")).hexdigest()
 
@@ -450,16 +466,37 @@ def _extract_candidate_paths(line: str) -> set[str]:
     return paths
 
 
-def _load_explicit_allowlist_paths(target_dir: Path) -> set[str]:
-    """Return explicit literal allowlist paths from PUBLISH_ALLOWLIST.toml if valid."""
+def _parse_allowlist_manifest(
+    target_dir: Path,
+) -> tuple[bool, dict[str, Any] | None, str | None]:
+    """Read and parse PUBLISH_ALLOWLIST.toml once; returns (exists, parsed_dict, error_msg)."""
     manifest_path = target_dir / "PUBLISH_ALLOWLIST.toml"
-    if not manifest_path.is_file() or manifest_path.is_symlink():
-        return set()
+    if not manifest_path.exists():
+        return False, None, None
     try:
         parsed = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        return True, parsed if isinstance(parsed, dict) else {}, None
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        return True, None, str(err)
+
+
+def _load_explicit_allowlist_paths(
+    target_dir: Path,
+    *,
+    parsed_manifest: Mapping[str, Any] | None = None,
+) -> set[str]:
+    """Return explicit literal allowlist paths from PUBLISH_ALLOWLIST.toml if valid."""
+    if parsed_manifest is None:
+        manifest_path = target_dir / "PUBLISH_ALLOWLIST.toml"
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            return set()
+        try:
+            parsed_manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return set()
+    allow_section = parsed_manifest.get("allowlist", parsed_manifest)
+    if not isinstance(allow_section, Mapping):
         return set()
-    allow_section = parsed.get("allowlist", parsed)
     raw_paths = allow_section.get("paths", [])
     if not isinstance(raw_paths, list):
         return set()
@@ -471,11 +508,18 @@ def _check_allowlist_layer(
     files: list[Path],
     *,
     require_allowlist: bool,
+    parsed_manifest: Mapping[str, Any] | None = None,
+    manifest_exists: bool | None = None,
+    manifest_error: str | None = None,
 ) -> tuple[bool, list[AuditFinding]]:
     """Layer 1: Allowlist manifest gate via PUBLISH_ALLOWLIST.toml."""
     findings: list[AuditFinding] = []
-    manifest_path = target_dir / "PUBLISH_ALLOWLIST.toml"
-    if not manifest_path.exists():
+    if manifest_exists is None:
+        manifest_exists, loaded_doc, manifest_error = _parse_allowlist_manifest(target_dir)
+        if parsed_manifest is None:
+            parsed_manifest = loaded_doc
+
+    if not manifest_exists:
         if require_allowlist:
             findings.append(
                 AuditFinding(
@@ -490,9 +534,7 @@ def _check_allowlist_layer(
             return False, findings
         return True, findings
 
-    try:
-        parsed = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as err:
+    if manifest_error is not None or parsed_manifest is None:
         findings.append(
             AuditFinding(
                 layer="allowlist",
@@ -500,12 +542,12 @@ def _check_allowlist_layer(
                 rule_id="ALLOW-002",
                 path="PUBLISH_ALLOWLIST.toml",
                 line=None,
-                message=f"Invalid PUBLISH_ALLOWLIST.toml: {err}",
+                message=f"Invalid PUBLISH_ALLOWLIST.toml: {manifest_error}",
             )
         )
         return False, findings
 
-    allow_section = parsed.get("allowlist", parsed)
+    allow_section = parsed_manifest.get("allowlist", parsed_manifest)
     allowed_paths = set(allow_section.get("paths", []))
     allowed_paths.add("PUBLISH_ALLOWLIST.toml")
     allowed_globs = list(allow_section.get("globs", []))
@@ -681,7 +723,18 @@ def _is_forbidden_pack_dependency(dep_spec: str) -> bool:
     )
 
 
-def _check_clean_room_layer(target_dir: Path, files: list[Path]) -> tuple[bool, list[AuditFinding]]:
+def _is_suspect_py_source(source: str) -> bool:
+    """Fast substring pre-filter determining whether a Python file could contain a forbidden pack import."""
+    return "import" in source and any(tok in source for tok in _SUSPECT_PY_SUBSTRINGS)
+
+
+def _check_clean_room_layer(
+    target_dir: Path,
+    files: list[Path],
+    *,
+    suspect_py_rels: set[str] | None = None,
+    scanned_text_rels: set[str] | None = None,
+) -> tuple[bool, list[AuditFinding]]:
     """Layer 4: Verify zero static pack imports, zero bundled private packs, and clean pyproject."""
     findings: list[AuditFinding] = []
     self_packages = _discover_self_non_private_packages(target_dir)
@@ -701,8 +754,16 @@ def _check_clean_room_layer(target_dir: Path, files: list[Path]) -> tuple[bool, 
             )
         if fpath.suffix != ".py":
             continue
+        if (
+            suspect_py_rels is not None
+            and (scanned_text_rels is None or rel in scanned_text_rels)
+            and rel not in suspect_py_rels
+        ):
+            continue
         try:
             source = fpath.read_text(encoding="utf-8")
+            if not _is_suspect_py_source(source):
+                continue
             tree = ast.parse(source, filename=rel)
         except (OSError, UnicodeDecodeError, SyntaxError):
             continue
@@ -774,13 +835,21 @@ def _check_docs_receipt_layer(
     *,
     docs_receipt_path: Path | None,
     require_receipt: bool = False,
+    precomputed_md_findings: list[AuditFinding] | None = None,
+    scanned_text_rels: set[str] | None = None,
 ) -> tuple[bool, list[AuditFinding]]:
     """Layer 5: Rostra/Eloquence receipt verification and Markdown XSS hygiene."""
     findings: list[AuditFinding] = []
+    if precomputed_md_findings is not None:
+        findings.extend(precomputed_md_findings)
     for fpath in files:
         if fpath.suffix.lower() != ".md":
             continue
         rel = fpath.relative_to(target_dir).as_posix()
+        if precomputed_md_findings is not None and (
+            scanned_text_rels is None or rel in scanned_text_rels
+        ):
+            continue
         try:
             lines = fpath.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
@@ -988,16 +1057,21 @@ def _normalize_digest_map(raw: Any) -> dict[str, str]:
     return out
 
 
-def _load_allowlist_extensions(target_dir: Path) -> tuple[set[str], list[AuditFinding]]:
+def _load_allowlist_extensions(
+    target_dir: Path,
+    *,
+    parsed_manifest: Mapping[str, Any] | None = None,
+) -> tuple[set[str], list[AuditFinding]]:
     """Load optional [allowlist.extensions].binary_extensions from PUBLISH_ALLOWLIST.toml."""
-    manifest_path = target_dir / "PUBLISH_ALLOWLIST.toml"
-    if not manifest_path.is_file() or manifest_path.is_symlink():
-        return set(), []
-    try:
-        parsed = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return set(), []
-    allow_section = parsed.get("allowlist", parsed)
+    if parsed_manifest is None:
+        manifest_path = target_dir / "PUBLISH_ALLOWLIST.toml"
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            return set(), []
+        try:
+            parsed_manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return set(), []
+    allow_section = parsed_manifest.get("allowlist", parsed_manifest)
     if not isinstance(allow_section, Mapping):
         return set(), []
     ext_section = allow_section.get("extensions")
@@ -1132,27 +1206,42 @@ def _scan_line_for_privacy(
     matched_labels: set[str],
     findings: list[AuditFinding],
     path_digest_table: Mapping[str, str] = PROHIBITED_PATH_DIGESTS,
+    token_hit_cache: dict[str, str | None] | None = None,
+    path_hit_cache: dict[str, str | None] | None = None,
 ) -> None:
     """Scan a text line against SHA-256 private path and identifier digests."""
-    for cand_path in _extract_candidate_paths(line):
-        p_digest = _sha256_token(cand_path)
-        label = path_digest_table.get(p_digest)
-        if label and label not in matched_labels:
-            matched_labels.add(label)
-            findings.append(
-                AuditFinding(
-                    layer="private_identifier",
-                    severity="error",
-                    rule_id="PRIV-PATH",
-                    path=rel,
-                    line=lineno,
-                    message=f"Prohibited private path digest matched ({label}).",
+    if "/" in line:
+        for cand_path in _extract_candidate_paths(line):
+            if path_hit_cache is not None:
+                if cand_path in path_hit_cache:
+                    label = path_hit_cache[cand_path]
+                else:
+                    label = path_digest_table.get(_sha256_token(cand_path))
+                    path_hit_cache[cand_path] = label
+            else:
+                label = path_digest_table.get(_sha256_token(cand_path))
+            if label and label not in matched_labels:
+                matched_labels.add(label)
+                findings.append(
+                    AuditFinding(
+                        layer="private_identifier",
+                        severity="error",
+                        rule_id="PRIV-PATH",
+                        path=rel,
+                        line=lineno,
+                        message=f"Prohibited private path digest matched ({label}).",
+                    )
                 )
-            )
 
     for cand_tok in _extract_candidate_tokens(line):
-        t_digest = _sha256_token(cand_tok)
-        label = token_digest_table.get(t_digest)
+        if token_hit_cache is not None:
+            if cand_tok in token_hit_cache:
+                label = token_hit_cache[cand_tok]
+            else:
+                label = token_digest_table.get(_sha256_token(cand_tok))
+                token_hit_cache[cand_tok] = label
+        else:
+            label = token_digest_table.get(_sha256_token(cand_tok))
         if label and label not in matched_labels:
             matched_labels.add(label)
             findings.append(
@@ -1166,7 +1255,11 @@ def _scan_line_for_privacy(
                 )
             )
 
-    if BROKEN_XDG_CONFIG_SUBPATH_RE.search(line) and "broken_xdg_subpath" not in matched_labels:
+    if (
+        "/.config/" in line
+        and BROKEN_XDG_CONFIG_SUBPATH_RE.search(line)
+        and "broken_xdg_subpath" not in matched_labels
+    ):
         matched_labels.add("broken_xdg_subpath")
         findings.append(
             AuditFinding(
@@ -1182,7 +1275,11 @@ def _scan_line_for_privacy(
             )
         )
 
-    if CONDA_ENV_PATH_LEAK_RE.search(line) and "conda_path_leak" not in matched_labels:
+    if (
+        "mini" in line
+        and CONDA_ENV_PATH_LEAK_RE.search(line)
+        and "conda_path_leak" not in matched_labels
+    ):
         matched_labels.add("conda_path_leak")
         findings.append(
             AuditFinding(
@@ -1419,11 +1516,21 @@ def run_publish_audit(
     effective_require_receipt = bool(strict and require_receipt)
 
     files, symlinks = _walk_repo_entries(root)
-    explicit_allowlist_paths = _load_explicit_allowlist_paths(root)
+    manifest_exists, parsed_manifest, manifest_error = _parse_allowlist_manifest(root)
+    manifest_for_helpers = (
+        parsed_manifest
+        if (parsed_manifest is not None and not (root / "PUBLISH_ALLOWLIST.toml").is_symlink())
+        else {}
+    )
+    explicit_allowlist_paths = _load_explicit_allowlist_paths(
+        root, parsed_manifest=manifest_for_helpers
+    )
 
     # Additive audit extensions from PUBLISH_ALLOWLIST.toml, config, registry, and direct kwargs.
     # Core PROHIBITED_BINARY_SUFFIXES and core secret/digest rules can NEVER be weakened or removed.
-    allowlist_bin_exts, allowlist_ext_findings = _load_allowlist_extensions(root)
+    allowlist_bin_exts, allowlist_ext_findings = _load_allowlist_extensions(
+        root, parsed_manifest=manifest_for_helpers
+    )
     cfg_bins, cfg_proh, cfg_tok_digests, cfg_path_digests = _collect_config_audit_extensions(
         config, root
     )
@@ -1465,7 +1572,12 @@ def run_publish_audit(
 
     # Layer 1: Allowlist
     allow_ok, allow_findings = _check_allowlist_layer(
-        root, files, require_allowlist=effective_require_allowlist
+        root,
+        files,
+        require_allowlist=effective_require_allowlist,
+        parsed_manifest=parsed_manifest,
+        manifest_exists=manifest_exists,
+        manifest_error=manifest_error,
     )
     if allowlist_ext_findings:
         allow_findings.extend(allowlist_ext_findings)
@@ -1495,6 +1607,7 @@ def run_publish_audit(
             )
         )
 
+    text_candidates: list[tuple[Path, str]] = []
     for fpath in files:
         rel = fpath.relative_to(root).as_posix()
         lower_name = fpath.name.lower()
@@ -1523,107 +1636,207 @@ def run_publish_audit(
             continue
         if fpath.suffix.lower() in effective_binary_extensions:
             continue
-        try:
-            text = fpath.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
+        text_candidates.append((fpath, rel))
 
-        scanned_count += 1
-        file_matched_labels: set[str] = set()
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            # Layer 2: Secrets and high-entropy credentials
-            for rule_id, pattern in SECRET_PATTERNS:
-                if pattern.search(line):
-                    secret_findings.append(
-                        AuditFinding(
-                            layer="secrets",
-                            severity="error",
-                            rule_id=rule_id,
-                            path=rel,
-                            line=lineno,
-                            message=f"Credential or bot pattern matched ({rule_id}).",
-                        )
-                    )
-            flagged_entropy_line = False
-            for assign_match in SECRET_ASSIGN_RE.finditer(line):
-                val = assign_match.group(1)
-                if _is_high_entropy_secret(val, credential_key=True):
-                    secret_findings.append(
-                        AuditFinding(
-                            layer="secrets",
-                            severity="error",
-                            rule_id="SEC-ENTROPY",
-                            path=rel,
-                            line=lineno,
-                            message="High-entropy hardcoded credential assignment detected.",
-                        )
-                    )
-                    flagged_entropy_line = True
-            if not flagged_entropy_line:
-                for unquoted_match in SECRET_ASSIGN_UNQUOTED_RE.finditer(line):
-                    val = unquoted_match.group(1)
-                    if _is_high_entropy_secret(val, credential_key=True):
+    scanned_text_rels = {rel for _, rel in text_candidates}
+    precomputed_md_findings: list[AuditFinding] = []
+    suspect_py_rels: set[str] = set()
+
+    rust_scan = (
+        try_rust_publish_audit_scan(
+            root_dir=root,
+            rel_paths=[rel for _, rel in text_candidates],
+            token_digests=list(token_digest_table.items()),
+            path_digests=list(path_digest_table.items()),
+            check_markdown=True,
+        )
+        if text_candidates
+        else None
+    )
+
+    if rust_scan is not None:
+        scanned_count = int(rust_scan["scanned_count"])
+        for rule_id, f_rel, lineno, msg in rust_scan["secret_findings"]:
+            secret_findings.append(
+                AuditFinding(
+                    layer="secrets",
+                    severity="error",
+                    rule_id=rule_id,
+                    path=f_rel,
+                    line=lineno,
+                    message=msg,
+                )
+            )
+        for layer, rule_id, f_rel, lineno, msg in rust_scan["privacy_findings"]:
+            privacy_findings.append(
+                AuditFinding(
+                    layer=layer,
+                    severity="error",
+                    rule_id=rule_id,
+                    path=f_rel,
+                    line=lineno,
+                    message=msg,
+                )
+            )
+        for rule_id, f_rel, lineno, msg in rust_scan["docs_findings"]:
+            precomputed_md_findings.append(
+                AuditFinding(
+                    layer="docs_receipt",
+                    severity="error",
+                    rule_id=rule_id,
+                    path=f_rel,
+                    line=lineno,
+                    message=msg,
+                )
+            )
+        suspect_py_rels.update(rust_scan["suspect_py_files"])
+    else:
+        token_hit_cache: dict[str, str | None] = {}
+        path_hit_cache: dict[str, str | None] = {}
+        for fpath, rel in text_candidates:
+            try:
+                text = fpath.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+
+            scanned_count += 1
+            if fpath.suffix == ".py" and _is_suspect_py_source(text):
+                suspect_py_rels.add(rel)
+
+            is_md = fpath.suffix.lower() == ".md"
+            in_fence = False
+            file_matched_labels: set[str] = set()
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                # Layer 2: Secrets and high-entropy credentials
+                for rule_id, pattern in SECRET_PATTERNS:
+                    if pattern.search(line):
                         secret_findings.append(
                             AuditFinding(
                                 layer="secrets",
                                 severity="error",
-                                rule_id="SEC-ENTROPY",
+                                rule_id=rule_id,
                                 path=rel,
                                 line=lineno,
-                                message="Unquoted high-entropy credential assignment detected.",
+                                message=f"Credential or bot pattern matched ({rule_id}).",
                             )
                         )
-                        break
+                if "=" in line or ":" in line:
+                    flagged_entropy_line = False
+                    for assign_match in SECRET_ASSIGN_RE.finditer(line):
+                        val = assign_match.group(1)
+                        if _is_high_entropy_secret(val, credential_key=True):
+                            secret_findings.append(
+                                AuditFinding(
+                                    layer="secrets",
+                                    severity="error",
+                                    rule_id="SEC-ENTROPY",
+                                    path=rel,
+                                    line=lineno,
+                                    message="High-entropy hardcoded credential assignment detected.",
+                                )
+                            )
+                            flagged_entropy_line = True
+                    if not flagged_entropy_line:
+                        for unquoted_match in SECRET_ASSIGN_UNQUOTED_RE.finditer(line):
+                            val = unquoted_match.group(1)
+                            if _is_high_entropy_secret(val, credential_key=True):
+                                secret_findings.append(
+                                    AuditFinding(
+                                        layer="secrets",
+                                        severity="error",
+                                        rule_id="SEC-ENTROPY",
+                                        path=rel,
+                                        line=lineno,
+                                        message="Unquoted high-entropy credential assignment detected.",
+                                    )
+                                )
+                                break
 
-            # Layer 3a: Zero Cyrillic characters (AC-2)
-            if CYRILLIC_RE.search(line):
-                privacy_findings.append(
-                    AuditFinding(
-                        layer="cyrillic",
-                        severity="error",
-                        rule_id="LANG-001",
-                        path=rel,
-                        line=lineno,
-                        message="Cyrillic character detected; public surface must be 100% English.",
+                # Layer 3a: Zero Cyrillic characters (AC-2)
+                if not line.isascii() and CYRILLIC_RE.search(line):
+                    privacy_findings.append(
+                        AuditFinding(
+                            layer="cyrillic",
+                            severity="error",
+                            rule_id="LANG-001",
+                            path=rel,
+                            line=lineno,
+                            message="Cyrillic character detected; public surface must be 100% English.",
+                        )
                     )
-                )
 
-            # Layer 3b: SHA-256 private path & identifier checks (raw + concatenated strings)
-            line_matched_labels: set[str] = set()
-            _scan_line_for_privacy(
-                line,
-                rel=rel,
-                lineno=lineno,
-                token_digest_table=token_digest_table,
-                matched_labels=line_matched_labels,
-                findings=privacy_findings,
-                path_digest_table=path_digest_table,
-            )
-            concat_line = CONCAT_LINE_RE.sub("", line)
-            if concat_line != line:
+                # Layer 3b: SHA-256 private path & identifier checks (raw + concatenated strings)
+                line_matched_labels: set[str] = set()
                 _scan_line_for_privacy(
-                    concat_line,
+                    line,
                     rel=rel,
                     lineno=lineno,
                     token_digest_table=token_digest_table,
                     matched_labels=line_matched_labels,
                     findings=privacy_findings,
                     path_digest_table=path_digest_table,
+                    token_hit_cache=token_hit_cache,
+                    path_hit_cache=path_hit_cache,
                 )
-            file_matched_labels.update(line_matched_labels)
+                if "+" in line and ('"' in line or "'" in line):
+                    concat_line = CONCAT_LINE_RE.sub("", line)
+                    if concat_line != line:
+                        _scan_line_for_privacy(
+                            concat_line,
+                            rel=rel,
+                            lineno=lineno,
+                            token_digest_table=token_digest_table,
+                            matched_labels=line_matched_labels,
+                            findings=privacy_findings,
+                            path_digest_table=path_digest_table,
+                            token_hit_cache=token_hit_cache,
+                            path_hit_cache=path_hit_cache,
+                        )
+                file_matched_labels.update(line_matched_labels)
 
-        # Multi-line string concatenation scan against all SHA-256 digests + paths.
-        normalized_full = CONCAT_TEXT_RE.sub("", text)
-        if normalized_full != text:
-            _scan_line_for_privacy(
-                normalized_full,
-                rel=rel,
-                lineno=None,
-                token_digest_table=token_digest_table,
-                matched_labels=file_matched_labels,
-                findings=privacy_findings,
-                path_digest_table=path_digest_table,
-            )
+                # Layer 5 Markdown hygiene inline (avoids re-reading all .md files)
+                if is_md:
+                    if line.lstrip().startswith("```"):
+                        in_fence = not in_fence
+                    else:
+                        if "<" in line and RAW_SCRIPT_TAG_RE.search(line):
+                            precomputed_md_findings.append(
+                                AuditFinding(
+                                    layer="docs_receipt",
+                                    severity="error",
+                                    rule_id="DOC-001",
+                                    path=rel,
+                                    line=lineno,
+                                    message="Raw <script> tag forbidden in public Markdown documentation.",
+                                )
+                            )
+                        if not in_fence and ":" in line and SYNTHETIC_DIATAXIS_BANNER_RE.search(line):
+                            precomputed_md_findings.append(
+                                AuditFinding(
+                                    layer="docs_receipt",
+                                    severity="error",
+                                    rule_id="DOC-006",
+                                    path=rel,
+                                    line=lineno,
+                                    message="Synthetic 'Diataxis register:' meta-banner forbidden in public Markdown.",
+                                )
+                            )
+
+            # Multi-line string concatenation scan against all SHA-256 digests + paths.
+            if "+" in text and ('"' in text or "'" in text):
+                normalized_full = CONCAT_TEXT_RE.sub("", text)
+                if normalized_full != text:
+                    _scan_line_for_privacy(
+                        normalized_full,
+                        rel=rel,
+                        lineno=None,
+                        token_digest_table=token_digest_table,
+                        matched_labels=file_matched_labels,
+                        findings=privacy_findings,
+                        path_digest_table=path_digest_table,
+                        token_hit_cache=token_hit_cache,
+                        path_hit_cache=path_hit_cache,
+                    )
 
     secrets_ok = len(secret_findings) == 0
     privacy_ok = len(privacy_findings) == 0 and len(quarantine_findings) == 0
@@ -1633,7 +1846,12 @@ def run_publish_audit(
 
     # Layer 4: Clean-Room zero-pack check
     if check_clean_room:
-        clean_ok, clean_findings = _check_clean_room_layer(root, files)
+        clean_ok, clean_findings = _check_clean_room_layer(
+            root,
+            files,
+            suspect_py_rels=suspect_py_rels,
+            scanned_text_rels=scanned_text_rels,
+        )
         all_findings.extend(clean_findings)
     else:
         clean_ok = True
@@ -1644,6 +1862,8 @@ def run_publish_audit(
         files,
         docs_receipt_path=docs_receipt_path,
         require_receipt=effective_require_receipt,
+        precomputed_md_findings=precomputed_md_findings,
+        scanned_text_rels=scanned_text_rels,
     )
     all_findings.extend(docs_findings)
 

@@ -1,6 +1,6 @@
 # TQR GitHub Publication Topology (`https://github.com/toqkor`)
 
-The TQR ecosystem separates local clean-room engineering from outbound GitHub publication through a **3-tier visibility architecture** rooted at `https://github.com/toqkor`. Every exported repository stays outside the local umbrella parent (`~/src/tqr/`, where `git_monorepo = false`). Each export carries deterministic commit history (`main` branch, `v2.3.0` / `v2.4.0` tags) and clears strict five-layer publication gates before any remote push occurs.
+The TQR ecosystem separates local clean-room engineering from outbound GitHub publication through a **3-tier visibility architecture** rooted at `https://github.com/toqkor`. Every exported repository stays outside the local umbrella parent (`~/src/tqr/`, where `git_monorepo = false`). Each export carries deterministic commit history (`main` branch, `v2.5.0` tags) and clears strict five-layer publication gates before any remote push occurs.
 
 ---
 
@@ -20,8 +20,8 @@ The TQR ecosystem separates local clean-room engineering from outbound GitHub pu
 flowchart TD
     subgraph local_umb["Local Source Umbrella (~/src/tqr - git_monorepo=false, 36 Repos)"]
         c_src["tqr-core (67 Python Modules + Pure-Safe Rust tqr-core-rs + ci/)"]
-        p_bat["tqr-packs/batteries/ (12 Starter Batteries: 9x v2.3.0 + 3x v2.4.0, Zero Binary Fonts)"]
-        p_pub["tqr-packs/public/ (11 Public Domain Packs + Anonymized EXP-* / EXP-138.md)"]
+        p_bat["tqr-packs/batteries/ (12 Starter Batteries: 9x v2.5.0 + 1x v2.4.0 + 2x v2.3.0, Zero Binary Fonts)"]
+        p_pub["tqr-packs/public/ (11 Public Domain Packs + Anonymized EXP-* / EXP-140.md)"]
         p_cat["tqr-packs/catalog.toml + packs-public-fleet.factory.yaml"]
         g_src["tqr-genesis (Bare-Stdlib Genome Compiler + ConformanceBench v2)"]
         m_src["tqr-maintenance (Intake + 8-Vector Drift/Heal + SemVer + Export)"]
@@ -71,7 +71,7 @@ flowchart TD
 | Visibility Tier | GitHub Target / Scope | CLI Flag / License | Included Components | Strictly Excluded |
 | :--- | :--- | :---: | :--- | :--- |
 | **Tier A: GitHub Public** | `https://github.com/toqkor/tqr-core` | `--public` (`MIT`) | `67` Python modules, `tqr-core-rs --serve-stdio` (`#![forbid(unsafe_code)]`, `0` `cdylib`/`C-ABI`), `docs/`, `ci/`, `tqr-core-ci.yml` | Hardcoded plugins, private digests, `.so`/`.dylib` artifacts, local DBs |
-| **Tier A: GitHub Public** | `https://github.com/toqkor/tqr-packs` | `--public` (`MIT`) | `catalog.toml`, `packs-public-fleet.factory.yaml`, `12` batteries (`9` `v2.3.0`, `3` `v2.4.0`), `11` public packs, `tqr-public-pack-ci.yml` | All `private/*` packs, `packs-private-fleet.factory.yaml`, personal paths, secrets |
+| **Tier A: GitHub Public** | `https://github.com/toqkor/tqr-packs` | `--public` (`MIT`) | `catalog.toml`, `packs-public-fleet.factory.yaml`, `12` batteries (`9` `v2.5.0`, `1` `v2.4.0`, `2` `v2.3.0`), `11` public packs (`5` `v2.5.0`, `6` `v2.3.0`), `tqr-public-pack-ci.yml` | All `private/*` packs, `packs-private-fleet.factory.yaml`, personal paths, secrets |
 | **Tier B: GitHub Private** | `https://github.com/toqkor/tqr-genesis` | `--private` | Bare-stdlib `compile_genome.py`, `5` AST `genome/*.json` files, `specs/00..08`, `ConformanceBench v2`, drift CI | Public `--public` remote exposure, private pack secrets, local WAL DBs |
 | **Tier B: GitHub Private** | `https://github.com/toqkor/tqr-maintenance` | `--private` | Intake router, 8-vector drift/heal, SemVer waves, `agy` cutover, external plugins, `export portable`, `github-export` | Public `--public` remote exposure, private pack sources, local secrets |
 | **Tier C: Local-Only** | Machine-local (`0` GitHub remotes) | Quarantined (`0` pushes) | `10` `private/*` packs, quarantined private batteries, `0600` secrets, WAL DBs, FTS5 vaults, immutable `~/.ai` (`AC-19`) | Any Git remote, `PUBLISH_ALLOWLIST.toml`, `tqr-packs` export, `work-clean` profile |

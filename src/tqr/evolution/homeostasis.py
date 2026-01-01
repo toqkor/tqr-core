@@ -12,6 +12,7 @@ import math
 import os
 import sqlite3
 import tempfile
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,8 @@ _ANSI_GREEN = "\x1b[1;32m"
 _ANSI_AMBER = "\x1b[1;33m"
 _ANSI_RED = "\x1b[1;91m"
 _ANSI_CYAN = "\x1b[36m"
+
+_HOMEOSTASIS_REENTRANT_STATE = threading.local()
 
 
 class EvolutionStore:
@@ -725,6 +728,77 @@ def evaluate_homeostasis(
     persist: bool = True,
 ) -> dict[str, Any]:
     """Evaluate ecosystem physiological homeostasis, Ashby variety, May stability, castes, and quorum."""
+    if getattr(_HOMEOSTASIS_REENTRANT_STATE, "active", False):
+        return {
+            "ok": True,
+            "status": "HOMEOSTATIC",
+            "homeostasis_index": 1.0,
+            "allostatic_load": 0.0,
+            "taguchi_robustness_score": 100.0,
+            "setpoints": {},
+            "ashby": {
+                "regulator_variety": 1,
+                "disturbance_variety": 1,
+                "ashby_ratio": 1.0,
+                "variety_sufficient": True,
+            },
+            "ashby_ratio": 1.0,
+            "variety_sufficient": True,
+            "may": {
+                "symbiont_count": 1,
+                "coupling_density": 0.0,
+                "interaction_strength": 0.0,
+                "self_damping": 1.0,
+                "complexity_product": 0.0,
+                "damping_margin": 1.0,
+                "dynamically_stable": True,
+            },
+            "damping_margin": 1.0,
+            "dynamically_stable": True,
+            "castes": {},
+            "ecology": {
+                "MUTUALISTIC": 0,
+                "COMMENSAL": 0,
+                "PARASITIC_OR_PATHOGENIC": 0,
+            },
+            "symbionts": [],
+            "epistasis": {
+                "passed": True,
+                "symbiont_count": 0,
+                "matrix_pairs_checked": 0,
+                "conflict_count": 0,
+                "synthetic_lethal_count": 0,
+                "policing_violation_count": 0,
+                "epistatic_conflicts": [],
+                "policing_violations": [],
+            },
+            "policies": [],
+            "quorum_gates": {
+                "epistasis_clear": True,
+                "homeostasis_viable": True,
+                "ashby_variety_sufficient": True,
+                "may_dynamically_stable": True,
+                "policies_passed": True,
+            },
+            "quorum_met": True,
+            "persisted_snapshot_id": None,
+            "evaluated_at": _utc_now_iso(),
+            "reentrant_guard": True,
+        }
+
+    _HOMEOSTASIS_REENTRANT_STATE.active = True
+    try:
+        return _evaluate_homeostasis_impl(config, registry, persist=persist)
+    finally:
+        _HOMEOSTASIS_REENTRANT_STATE.active = False
+
+
+def _evaluate_homeostasis_impl(
+    config: TqrConfig,
+    registry: PackRegistry | None = None,
+    *,
+    persist: bool = True,
+) -> dict[str, Any]:
     effective_registry = registry if registry is not None else PackRegistry.discover(config)
     core_snap, all_snapshots = _collect_ecosystem_snapshots(config, effective_registry)
 

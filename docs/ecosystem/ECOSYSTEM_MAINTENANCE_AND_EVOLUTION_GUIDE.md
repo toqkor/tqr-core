@@ -555,10 +555,28 @@ Hardcoded installer lists fall behind the moment an ecosystem adds a 36th reposi
 
 **When NOT to Mutate Live Host Folders Directly:** Never run `adapt_workspace(apply_live_hosts=True)` in CI or automated tests, and never hand-edit generated `hooks.json` inside `.gemini/config/plugins/tqr/` or `.kilocode/`. Update the source pack or run `tqr-maintenance intake` / `tqr-maintenance plugins`, then preview with `tqr adapt --dry-run`.
 
+### 6.6 Centralized Version Catalog (`VERSIONS.toml`) and Vendor-Neutral Naming
+
+Simultaneous multi-pack upgrades create version drift whenever engineers hand-edit `pack.toml`, `pyproject.toml`, `plugin.py`, `catalog.toml`, and `PUBLISH_RECEIPT.json` across dozens of repositories. Starting in `v2.5.0`, the umbrella root keeps one declarative version catalog ([VERSIONS.toml](../VERSIONS.toml)) outside all 26 public Git sub-repositories, paired with `tqr_maintenance.version_catalog`:
+
+```bash
+# Audit version parity across WORKSPACE.toml, tqr-packs/catalog.toml, and all 36 repositories
+tqr-maintenance versions check --json
+
+# Preview a coordinated bump for individual repos or groups (batteries, public_packs, tier0, all_public, all)
+tqr-maintenance versions sync --set batteries=2.5.0 --set coding=2.5.0 --json
+
+# Apply version updates atomically (keeps CONVEYOR_VERSION untouched and excludes private packs from catalog.toml)
+tqr-maintenance versions sync --apply --json
+```
+
+**Vendor-Neutral Public API Rule:** Public modules, constants, error codes, CLI flags, and MCP tool schemas must use universal domain terminology (`CodeContextGraph`, `CompiledOntologyReasoner`, `EvalRunnerFn`, `board_workflow`, `threat_and_execpolicy`) rather than external project or product names. Open international standards (such as W3C `PROV-O`, `SHACL`, `SKOS`, `ISO-29148`, and `JSON-RPC 2.0`) remain allowed when citing the normative specification itself.
+
 ---
 
 ## Related Guides
 
+* [VERSIONS.toml](../VERSIONS.toml): Centralized single-source-of-truth version catalog for all 36 repositories
 * [WORKSPACE.toml](../WORKSPACE.toml): Active 36-repo umbrella descriptor and `[github]` `4-repo-split-visibility` config
 * [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md): 3-tier `https://github.com/toqkor` visibility map (`2` public, `2` private, `10` local)
 * [MULTI_MACHINE_PRIVATE_GATEWAY_AND_COMPUTE_GUIDE.md](MULTI_MACHINE_PRIVATE_GATEWAY_AND_COMPUTE_GUIDE.md): `home-private`/`work-clean` profiles, `PackGateway`, `tqr compute`, `tqr container`, and OSS plugins

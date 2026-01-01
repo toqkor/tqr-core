@@ -1403,8 +1403,8 @@ def _render_agy_core_router_rule(slug: str, display_name: str) -> str:
     return content
 
 
-def _normalize_agy_rule_markdown(raw_text: str, rel_name: str) -> str:
-    """Normalize a pack rule for agy 1.6.4: trigger=model_decision, non-empty description, <=24KB."""
+def _normalize_agy_rule_markdown_with_desc(raw_text: str, rel_name: str) -> tuple[str, str]:
+    """Normalize a pack rule for agy 1.6.4 and return (normalized_markdown, description)."""
     fields, body = _split_yaml_frontmatter(raw_text)
     desc_raw = str(fields.get("description") or fields.get("title") or "").strip()
     stem = Path(rel_name).stem.replace("_", "-")
@@ -1417,7 +1417,12 @@ def _normalize_agy_rule_markdown(raw_text: str, rel_name: str) -> str:
         "---\n\n"
         f"{normalized_body}\n"
     )
-    return _truncate_markdown_bytes(out, max_bytes=AGY_MAX_ASSET_BYTES)
+    return _truncate_markdown_bytes(out, max_bytes=AGY_MAX_ASSET_BYTES), description
+
+
+def _normalize_agy_rule_markdown(raw_text: str, rel_name: str) -> str:
+    """Normalize a pack rule for agy 1.6.4: trigger=model_decision, non-empty description, <=24KB."""
+    return _normalize_agy_rule_markdown_with_desc(raw_text, rel_name)[0]
 
 
 def _estimate_tokens(text: str) -> int:
@@ -1515,13 +1520,13 @@ def estimate_agy_budgets(
     }
 
 
-def _normalize_agy_skill_markdown(
+def _normalize_agy_skill_markdown_with_desc(
     raw_text: str,
     skill_slug: str,
     *,
     max_description_chars: int = 220,
-) -> str:
-    """Normalize a pack SKILL.md for agy 1.6.4: name==skill_slug, non-empty description, <=24KB."""
+) -> tuple[str, str]:
+    """Normalize a pack SKILL.md for agy 1.6.4 and return (normalized_markdown, description)."""
     fields, body = _split_yaml_frontmatter(raw_text)
     desc_raw = str(fields.get("description") or fields.get("title") or "").strip()
     description = desc_raw or _extract_first_summary(body, f"Modular workflow skill for {skill_slug}.")
@@ -1535,7 +1540,19 @@ def _normalize_agy_skill_markdown(
         "---\n\n"
         f"{normalized_body}\n"
     )
-    return _truncate_markdown_bytes(out, max_bytes=AGY_MAX_ASSET_BYTES)
+    return _truncate_markdown_bytes(out, max_bytes=AGY_MAX_ASSET_BYTES), description
+
+
+def _normalize_agy_skill_markdown(
+    raw_text: str,
+    skill_slug: str,
+    *,
+    max_description_chars: int = 220,
+) -> str:
+    """Normalize a pack SKILL.md for agy 1.6.4: name==skill_slug, non-empty description, <=24KB."""
+    return _normalize_agy_skill_markdown_with_desc(
+        raw_text, skill_slug, max_description_chars=max_description_chars
+    )[0]
 
 
 def _normalize_agent_slug(raw_id: str, *, slug: str) -> str:
@@ -1570,15 +1587,15 @@ def _filter_agy_agent_tools(raw_tools: Any) -> list[str]:
     return filtered
 
 
-def _normalize_agy_agent_markdown(
+def _normalize_agy_agent_markdown_with_desc(
     raw_text: str,
     raw_agent_id: str,
     *,
     slug: str,
     display_name: str,
     fallback_description: str = "",
-) -> tuple[str, str]:
-    """Normalize a custom subagent Markdown file for zero-warning agy 1.6.4 validation."""
+) -> tuple[str, str, str]:
+    """Normalize a custom subagent Markdown file and return (safe_name, markdown, description)."""
     fields, body = _split_yaml_frontmatter(raw_text)
     candidate_name = str(fields.get("name") or raw_agent_id or "").strip() or raw_agent_id
     safe_name = _normalize_agent_slug(candidate_name, slug=slug)
@@ -1605,10 +1622,11 @@ def _normalize_agy_agent_markdown(
         if not tools:
             tools = ["read_file"]
 
+    desc_clipped = desc_raw[:240]
     fm_lines = [
         "---",
         f"name: {safe_name}",
-        f"description: {_yaml_quote(desc_raw[:240])}",
+        f"description: {_yaml_quote(desc_clipped)}",
     ]
     model_raw = str(fields.get("model") or "").strip().lower()
     tier_raw = str(fields.get("model_tier") or "").strip().lower()
@@ -1623,7 +1641,26 @@ def _normalize_agy_agent_markdown(
 
     normalized_body = body.strip() or f"# {safe_name}\n\n{desc_raw}\n"
     rendered = "\n".join(fm_lines) + "\n\n" + normalized_body + "\n"
-    return safe_name, _truncate_markdown_bytes(rendered, max_bytes=AGY_MAX_ASSET_BYTES)
+    return safe_name, _truncate_markdown_bytes(rendered, max_bytes=AGY_MAX_ASSET_BYTES), desc_clipped
+
+
+def _normalize_agy_agent_markdown(
+    raw_text: str,
+    raw_agent_id: str,
+    *,
+    slug: str,
+    display_name: str,
+    fallback_description: str = "",
+) -> tuple[str, str]:
+    """Normalize a custom subagent Markdown file for zero-warning agy 1.6.4 validation."""
+    safe_name, rendered, _desc = _normalize_agy_agent_markdown_with_desc(
+        raw_text,
+        raw_agent_id,
+        slug=slug,
+        display_name=display_name,
+        fallback_description=fallback_description,
+    )
+    return safe_name, rendered
 
 
 def _render_consolidated_agents_md(
@@ -1869,6 +1906,7 @@ def _append_agy_plugin_bundle_actions(
     rule_contents: list[tuple[str, str]],
     agent_contents: list[tuple[str, str]] | None = None,
     workspace_root: Path | None = None,
+    pre_rendered_hooks: str | None = None,
 ) -> tuple[Path, Path | None]:
     """Emit zero-warning native agy 1.6.4 plugin bundle and span-merge JSON configs."""
     primary_plugin_dir = resolved_host_root / ".gemini" / "config" / "plugins" / slug
@@ -1889,7 +1927,11 @@ def _append_agy_plugin_bundle_actions(
         + "\n"
     )
     logo_svg = render_agy_plugin_logo_svg(slug, display_name)
-    plugin_hooks = render_agy_plugin_hooks_json(slug, hook_command=hook_cmd, max_chars=max_chars)
+    plugin_hooks = (
+        pre_rendered_hooks
+        if pre_rendered_hooks is not None
+        else render_agy_plugin_hooks_json(slug, hook_command=hook_cmd, max_chars=max_chars)
+    )
     plugin_mcp = merge_mcp_json(None, mcp_server_name, mcp_entry, root_key="mcpServers")
 
     core_router_name = f"00-{slug}-core-router.md"
@@ -1897,9 +1939,14 @@ def _append_agy_plugin_bundle_actions(
     normalized_rules: list[tuple[str, str]] = [
         (core_router_name, _render_agy_core_router_rule(slug, display_name))
     ]
+    base_index_tokens = 0
     for rel_rule, rule_text in rule_contents:
         flat_rule = _flatten_rule_filename(rel_rule, used_rule_names)
-        normalized_rules.append((flat_rule, _normalize_agy_rule_markdown(rule_text, flat_rule)))
+        norm_rule_md, rule_desc = _normalize_agy_rule_markdown_with_desc(rule_text, flat_rule)
+        normalized_rules.append((flat_rule, norm_rule_md))
+        base_index_tokens += _index_entry_tokens(
+            Path(flat_rule).stem, rule_desc, f"rules/{flat_rule}"
+        )
 
     effective_skills = (
         skill_contents
@@ -1910,7 +1957,7 @@ def _append_agy_plugin_bundle_actions(
     used_agent_names: set[str] = set()
     normalized_agents: list[tuple[str, str]] = []
     for rel_agent, agent_text in agent_contents or ():
-        safe_id, norm_md = _normalize_agy_agent_markdown(
+        safe_id, norm_md, agent_desc = _normalize_agy_agent_markdown_with_desc(
             agent_text, Path(rel_agent).stem, slug=slug, display_name=display_name
         )
         final_id = safe_id
@@ -1921,21 +1968,9 @@ def _append_agy_plugin_bundle_actions(
             final_id = f"{safe_id}-{idx}"
             norm_md = norm_md.replace(f"name: {safe_id}\n", f"name: {final_id}\n", 1)
         used_agent_names.add(final_id)
-        normalized_agents.append((f"{final_id}.md", norm_md))
-
-    base_index_tokens = 0
-    for rname, rmd in normalized_rules[1:]:
-        rfm, _ = _split_yaml_frontmatter(rmd)
-        base_index_tokens += _index_entry_tokens(
-            Path(rname).stem, str(rfm.get("description") or ""), f"rules/{rname}"
-        )
-    for aname, amd in normalized_agents:
-        afm, _ = _split_yaml_frontmatter(amd)
-        base_index_tokens += _index_entry_tokens(
-            str(afm.get("name") or Path(aname).stem),
-            str(afm.get("description") or ""),
-            f"agents/{aname}",
-        )
+        agent_fname = f"{final_id}.md"
+        normalized_agents.append((agent_fname, norm_md))
+        base_index_tokens += _index_entry_tokens(final_id, agent_desc, f"agents/{agent_fname}")
 
     skill_budget_tokens = max(1024, AGY_CUSTOMIZATION_INDEX_SAFE_TARGET - base_index_tokens)
     desc_cap = 220 if len(effective_skills) <= 60 else (110 if len(effective_skills) <= 160 else 72)
@@ -1946,12 +1981,11 @@ def _append_agy_plugin_bundle_actions(
     used_skill_tokens = 0
     for rel_skill, skill_text in effective_skills:
         skill_slug = _flatten_skill_slug(rel_skill, used_skill_slugs, slug)
-        norm_md = _normalize_agy_skill_markdown(
+        norm_md, skill_desc = _normalize_agy_skill_markdown_with_desc(
             skill_text, skill_slug, max_description_chars=desc_cap
         )
-        sfm, _ = _split_yaml_frontmatter(norm_md)
         entry_toks = _index_entry_tokens(
-            skill_slug, str(sfm.get("description") or ""), f"skills/{skill_slug}/SKILL.md"
+            skill_slug, skill_desc, f"skills/{skill_slug}/SKILL.md"
         )
         if used_skill_tokens + entry_toks <= skill_budget_tokens:
             normalized_skills.append((f"{skill_slug}/SKILL.md", norm_md))
@@ -1961,7 +1995,7 @@ def _append_agy_plugin_bundle_actions(
                 {
                     "slug": skill_slug,
                     "source_rel": rel_skill,
-                    "description": str(sfm.get("description") or ""),
+                    "description": skill_desc,
                 }
             )
 
@@ -1985,9 +2019,19 @@ def _append_agy_plugin_bundle_actions(
             )
         )
 
-    bundle_dirs: list[Path] = [primary_plugin_dir]
-    if staged_plugin_dir is not None and staged_plugin_dir != primary_plugin_dir:
-        bundle_dirs.append(staged_plugin_dir)
+    same_real_plugin_dir = False
+    if staged_plugin_dir is not None and primary_plugin_dir.is_symlink():
+        try:
+            same_real_plugin_dir = primary_plugin_dir.resolve() == staged_plugin_dir.resolve()
+        except OSError:
+            same_real_plugin_dir = False
+
+    if same_real_plugin_dir and staged_plugin_dir is not None:
+        bundle_dirs: list[Path] = [staged_plugin_dir]
+    else:
+        bundle_dirs = [primary_plugin_dir]
+        if staged_plugin_dir is not None and staged_plugin_dir != primary_plugin_dir:
+            bundle_dirs.append(staged_plugin_dir)
 
     for plugin_dir in bundle_dirs:
         _add_agy_bundle_dir_actions(
@@ -2695,6 +2739,31 @@ def adapt_hosts(
     }
 
 
+def _scandir_regular_files(base: Path) -> list[tuple[Path, str]]:
+    """Walk regular non-symlink files under base via os.scandir without per-file realpath."""
+    if not base.is_dir():
+        return []
+    base_resolved = base.resolve()
+    out: list[tuple[Path, str]] = []
+    stack: list[tuple[str, str]] = [(str(base_resolved), "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+                    elif entry.is_file(follow_symlinks=False):
+                        out.append((Path(entry.path), rel))
+        except OSError:
+            continue
+    out.sort(key=lambda pair: pair[1])
+    return out
+
+
 def _collect_pack_subdir_files(
     pack_dir: Path,
     subdir: str,
@@ -2702,20 +2771,21 @@ def _collect_pack_subdir_files(
     *,
     filename_filter: str | None = None,
     suffixes: frozenset[str] | None = None,
+    precollected_base_files: list[tuple[Path, str]] | None = None,
 ) -> list[tuple[Path, str]]:
     """Collect (source_path, relative_dest_path) pairs from a pack subdirectory and declarations."""
     collected: dict[Path, str] = {}
-    base = pack_dir / subdir
-    if base.is_dir():
-        for cand in sorted(base.rglob("*")):
-            if not cand.is_file() or cand.is_symlink():
-                continue
-            if filename_filter is not None and cand.name != filename_filter:
-                continue
-            if suffixes is not None and cand.suffix.lower() not in suffixes:
-                continue
-            rel = cand.relative_to(base).as_posix()
-            collected[cand.resolve()] = rel
+    if precollected_base_files is not None:
+        base_entries = precollected_base_files
+    else:
+        base_entries = _scandir_regular_files(pack_dir / subdir)
+
+    for cand, rel in base_entries:
+        if filename_filter is not None and cand.name != filename_filter:
+            continue
+        if suffixes is not None and cand.suffix.lower() not in suffixes:
+            continue
+        collected[cand] = rel
 
     for raw_rel in declared_paths:
         cleaned = str(raw_rel).strip().replace("\\", "/").lstrip("/")
@@ -2857,7 +2927,30 @@ def adapt_workspace(
         seen.add(candidate)
         return candidate
 
-    for pack_info in registry.list_packs():
+    active_packs = list(registry.list_packs())
+    subdir_query_list: list[Path] = []
+    for pack_info in active_packs:
+        pack_dir = pack_info.path
+        if pack_dir is None or not pack_dir.is_dir():
+            continue
+        for sub_name in ("skills", "rules", "agents", "workflows"):
+            cand_dir = pack_dir / sub_name
+            if cand_dir.is_dir():
+                subdir_query_list.append(cand_dir)
+
+    precollected_by_dir: dict[Path, list[tuple[Path, str]]] = {}
+    if subdir_query_list:
+        from tqr.kernel.rust_bridge import try_rust_batch_hash_and_collect
+
+        rust_dirs = try_rust_batch_hash_and_collect(
+            submode=2,
+            dirs=[str(d) for d in subdir_query_list],
+        )
+        if isinstance(rust_dirs, list) and len(rust_dirs) == len(subdir_query_list):
+            for dir_path, items in zip(subdir_query_list, rust_dirs, strict=True):
+                precollected_by_dir[dir_path] = [(Path(abs_p), rel_p) for abs_p, rel_p in items]
+
+    for pack_info in active_packs:
         pack_dir = pack_info.path
         asset_spec = asset_specs_by_pack.get(pack_info.name)
         if pack_dir is None or not pack_dir.is_dir():
@@ -2869,6 +2962,7 @@ def adapt_workspace(
             "skills",
             asset_spec.skills if asset_spec is not None else (),
             filename_filter="SKILL.md",
+            precollected_base_files=precollected_by_dir.get(pack_dir / "skills"),
         )
         for src_path, rel_path in skill_files:
             if "/" not in rel_path:
@@ -2876,7 +2970,8 @@ def adapt_workspace(
             dst_rel = _unique_rel(rel_path, pack_info.name, seen_skill_rel)
             content = src_path.read_text(encoding="utf-8")
             dst_path = skills_dir / dst_rel
-            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            encoded_skill = content.encode("utf-8")
+            digest = hashlib.sha256(encoded_skill).hexdigest()
             plan.add(
                 PlanAction(
                     kind="write_file",
@@ -2892,7 +2987,7 @@ def adapt_workspace(
                 "pack": pack_info.name,
                 "version": pack_info.version,
                 "sha256": digest,
-                "bytes": len(content.encode("utf-8")),
+                "bytes": len(encoded_skill),
                 "target": str(dst_path),
             }
 
@@ -2902,6 +2997,7 @@ def adapt_workspace(
             "rules",
             asset_spec.rules if asset_spec is not None else (),
             suffixes=frozenset({".md"}),
+            precollected_base_files=precollected_by_dir.get(pack_dir / "rules"),
         )
         for src_path, rel_path in rule_files:
             dst_rel = _unique_rel(rel_path, pack_info.name, seen_rule_rel)
@@ -2928,6 +3024,7 @@ def adapt_workspace(
             "agents",
             declared_agents,
             suffixes=frozenset({".md"}),
+            precollected_base_files=precollected_by_dir.get(pack_dir / "agents"),
         )
         for src_path, rel_path in agent_files:
             dst_rel = _unique_rel(rel_path, pack_info.name, seen_agent_rel)
@@ -2950,6 +3047,7 @@ def adapt_workspace(
             "workflows",
             asset_spec.workflows if asset_spec is not None else (),
             suffixes=frozenset({".json", ".yaml", ".yml", ".md"}),
+            precollected_base_files=precollected_by_dir.get(pack_dir / "workflows"),
         )
         for src_path, rel_path in workflow_files:
             dst_rel = _unique_rel(rel_path, pack_info.name, seen_workflow_rel)
@@ -3090,6 +3188,11 @@ def adapt_workspace(
                         description="Remove obsolete 15-event global .gemini/config/hooks.json",
                     )
                 )
+            agy_hooks_rendered = render_agy_plugin_hooks_json(
+                slug,
+                hook_command=hook_cmd,
+                max_chars=max_hook_ceiling,
+            )
             agy_plugin_dir, agy_staged_plugin_dir = _append_agy_plugin_bundle_actions(
                 plan,
                 slug=slug,
@@ -3106,11 +3209,7 @@ def adapt_workspace(
                 rule_contents=projected_rule_contents,
                 agent_contents=projected_agent_contents,
                 workspace_root=workspace_root,
-            )
-            agy_hooks_rendered = render_agy_plugin_hooks_json(
-                slug,
-                hook_command=hook_cmd,
-                max_chars=max_hook_ceiling,
+                pre_rendered_hooks=agy_hooks_rendered,
             )
             mcp_path = agy_plugin_dir / "mcp_config.json"
             hooks_path = agy_plugin_dir / "hooks.json"

@@ -466,6 +466,51 @@ flowchart LR
 | PII Redaction | Opcode `11` (`redact_pii`) | `redact_pii_py` | Masks emails, secret tokens, and IPv4 literals in telemetry/text |
 | Symbol Extraction | Opcode `12` (`symbol_extract`) | `symbol_extract_py` | Extracts `(kind, name, line_no)` declarations from source bytes |
 
+### Batch Stdio RPC Accelerators (`Opcodes 13..17`)
+
+To amortize the `~0.11 ms` per-frame stdio pipe round-trip across whole-directory and multi-record workloads without expanding the `12`-primitive `KernelBackend` export surface, `rust/tqr_core_rs/src/lib.rs:dispatch_inner` delegates Opcodes `13..17` via single-line arms to `pub mod` submodules inside `algorithms.rs`. Every helper in `rust_bridge.py` (`try_rust_*`) returns `None` when `TQR_FORCE_PY_KERNEL=1` or the native binary is absent, falling back transparently to bit-exact Python stdlib paths.
+
+| Accelerator | Stdio RPC Opcode | Rust Submodule (`algorithms.rs`) | Python Bridge Helper (`rust_bridge.py`) | Workload Accelerated |
+| :--- | :--- | :--- | :--- | :--- |
+| Transactional File + WAL Batch | Opcode `13` | `tx_batch::apply_tx_batch_rpc` | `try_rust_apply_tx_batch` | Atomic `adapt_workspace` / `update` file writes, unchanged skips, and hash-chained `wal.jsonl` flush in 1 frame |
+| Publish-Audit Firewall Scan | Opcode `14` | `audit_scan::publish_audit_scan_rpc` | `try_rust_publish_audit_scan` | Whole-repo Layer 2/3/5 scanning (secrets, entropy, Cyrillic, memoized SHA-256 token/path digests, Markdown hygiene, `.py` pre-filter) |
+| Gate-0 Batch Scanner | Opcode `15` | `gate0_batch::gate0_scan_batch_rpc` | `try_rust_gate0_scan_batch` | Multi-file BiDi, secret, loopback/RFC1918, CWE-78, and CWE-79 scanning (`gate0.scan_files_batch`) |
+| Streaming WAL Chain Verifier | Opcode `16` | `wal_verify::verify_wal_chain_rpc` | `try_rust_verify_wal_chain` | O(1)-RAM `64 KiB` streaming `wal.jsonl` hash-chain verification with seamless Python resume (`mode == 1`) on non-canonical lines |
+| Batch SHA-256 & Pack Collector | Opcode `17` | `asset_scan::batch_hash_and_collect_rpc` | `try_rust_batch_hash_and_collect` | Submode `1`: root-jailed SHA-256 verification (`verify_skills_lock`, `verify_generation_merkle`); Submode `2`: multi-pack directory walk (`adapt_workspace`) |
+
+### Measured Before vs. After Performance Benchmarks
+
+Verified across both Rust active (`TQR_FORCE_PY_KERNEL=0`) and Python stdlib fallback (`TQR_FORCE_PY_KERNEL=1`) with 100% bit-exact parity across all 15 live workflows and synthetic Opcode 14..17 edge cases (baselines from profiled pre-optimization runs; post-optimization numbers are unprofiled wall-clock medians):
+
+| Workflow / CLI Command | Baseline (ms) | After Rust (ms) | Speedup (Rust) | After Py Fallback (ms) | Speedup (Py) | Rust vs Py |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `get_kernel()` cached call | `1.7008` | `0.0040` | **425.2x** | `0.0007` | 2429.7x | 0.2x |
+| `publish_audit_umbrella` (2,458 files) | `69982.40` | `6395.53` | **10.9x** | `37617.95` | 1.9x | **5.9x** |
+| `publish_audit_tqr_core` (240 files) | `11459.59` | `1358.01` | **8.4x** | `3466.79` | 3.3x | **2.6x** |
+| `evolution_homeostasis` (cold / warm) | `14880.10` | `2444.25 / 1155.89` | **6.1x / 12.9x** | `8993.08 / 5255.48` | 1.7x / 2.8x | **3.7x / 4.5x** |
+| `pack_registry_discover` (66 packs) | `2720.89` | `706.24` | **3.9x** | `732.18` | 3.7x | 1.0x |
+| `gate0_scan_tqr_core` (141 files + dyn rules) | `1712.52` | `432.51` | **4.0x** | `2389.14` | 0.7x | **5.5x** |
+| `gate0_scan_files_batch_core` (141 files, Op 15) | `n/a` | `33.76` | `n/a` | `1300.47` | `n/a` | **38.5x** |
+| `quipu_verify_chain_200` (200 records) | `343.00` | `1.24` | **277.1x** | `4.57` | 75.1x | **3.7x** |
+| `verify_wal_chain_live` (29 MB / 60,073 lines) | `1563.43` | `184.61` | **8.5x** | `2449.83` | 0.6x | **13.3x** |
+| `adapt_workspace_dry_run` (1,373 actions) | `1421.20` | `150.30` | **9.5x** | `144.11` | 9.9x | 1.0x |
+| `qloom_bernstein_150` (150 tasks) | `2760.00` | `67.42` | **40.9x** | `206.76` | 13.3x | **3.1x** |
+| `list_generations_live` (50 gens, `verify=True` / `False`) | `419.16` | `63.19 / 3.30` | **6.6x / 127.0x** | `140.40 / 10.19` | 3.0x / 41.1x | **2.2x / 3.1x** |
+| `verify_skills_lock_live` (290 skills) | `68.26` | `12.91` | **5.3x** | `56.72` | 1.2x | **4.4x** |
+| `validate_config_dir` (cold / warm) | `137.24` | `3.82 / 2.69` | **35.9x / 51.0x** | `3.23 / 2.45` | 42.5x / 56.0x | 0.8x |
+| `palace_ppr_traverse` (Opcode 7) | `1.44` | `0.31` | **4.6x** | `2.03` | 0.7x | **6.5x** |
+| `tqr --version` (CLI wall-clock) | `~1850.0` | `253.2` | **~7.3x** | `n/a` | `n/a` | `n/a` |
+| `tqr update --dry-run --json` (CLI wall-clock) | `n/a` | `273.6` | fast-path | `n/a` | `n/a` | `n/a` |
+| `tqr update --apply --with-live-hosts --json` (pre-Op13 -> Op13 -> Op13..17) | `250000.0 -> 5870.0` | `4504.6 min / 4762.2 med` | **55.5x total (1.23x vs Op13)** | `n/a` | `n/a` | `n/a` |
+
+### 5 Distilled Dual-Kernel Performance Laws
+
+1. **Batch-Over-Pipe Threshold:** A single stdio pipe round-trip costs `~0.11 ms`, making scalar per-item IPC slower than C-backed Python stdlib (`hashlib.sha256` is `~114x` faster than scalar Op 2 IPC at 64 bytes). Reserve Rust stdio RPCs for whole-directory, multi-file, or multi-record batches (Opcodes `13..17`) and heavy CPU kernels (PPR, PII redaction).
+2. **`get_kernel()` Zero-I/O Lookup:** Memoize `sys.modules.get("tqr_core_rs")`, negative `ImportError` snapshots per `tuple(sys.path)`, and resolved stdio backend keys per `(pid, TQR_RUST_BIN_PATH, TQR_RUST_LIB_PATH, TQR_CACHE_DIR, XDG_CACHE_HOME)` when default finders are unpatched, cutting cached selector latency from `1.70 ms` to `0.004 ms` (`425x`).
+3. **Deferred Pack Discovery on Built-in CLI Commands (`LazyPackRegistry`):** For `--version` and built-in `CORE_COMMANDS` (excluding root `-h`/`--help`), `cli/main.py:main()` installs `LazyPackRegistry` to skip eager `register_cli_commands` and trigger entry-point/directory discovery only on first attribute or method access, while keeping direct `build_parser()` calls 100% unchanged.
+4. **Re-Entrancy Guards and Directory-Fingerprint Genotype Caching:** Guard `evaluate_homeostasis()` with a thread-local re-entrancy latch to stop recursive `check_all_services()` self-probes, and cache `extract_pack_genotype()` / `extract_core_genotype()` AST scans by `(resolved_dir, max_mtime_ns, file_count, total_size)`.
+5. **O(NM) Path Indexing and O(1)-RAM Streaming WAL Verification:** Pre-normalize `WeaveTask` read/write sets once with exact and ancestor hash indexes in `check_bernstein_disjoint()` (`40.9x` speedup), pre-resolve `legacy_guard_paths` with parent realpath memoization, batch commit-tail WAL records into a single `fsync`, and stream `wal.jsonl` in `64 KiB` chunks rather than loading multi-megabyte files into RAM.
+
 ---
 
 ## 6. Lifecycle Hook v2 Pipeline
@@ -809,15 +854,15 @@ flowchart TD
 
 ## 13. Clean-Room Repository Reference Matrix (26 Clean-Room Repos and `toqkor` GitHub Visibility)
 
-All `26` clean-room repositories under `$SRC_ROOT/tqr/` ship active `v2.3.0` (plus `v2.4.0` on three governance batteries), conform to `ofs/v1`, and pass `publish-audit` locally. On `https://github.com/toqkor` ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core` and `tqr-packs` (`12` batteries + `11` public packs) publish `--public` (`MIT`). `tqr-genesis` and `tqr-maintenance` publish `--private`, and all `10` `tqr-packs/private/*` packs stay strictly local (`0` remotes).
+All `26` clean-room repositories under `$SRC_ROOT/tqr/` ship active `v2.3.0`..`v2.5.0` releases aligned with `WORKSPACE.toml` and `catalog.toml`, conform to `ofs/v1`, and pass `publish-audit` locally. On `https://github.com/toqkor` ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core` and `tqr-packs` (`12` batteries + `11` public packs) publish `--public` (`MIT`). `tqr-genesis` and `tqr-maintenance` publish `--private`, and all `10` `tqr-packs/private/*` packs stay strictly local (`0` remotes).
 
 ### 13.1 Tier-0 Clean-Room Engines (3 Repos)
 
 | # | Repository | Relative Path | Version | GitHub Visibility (`toqkor`) | Primary Role and Key Contracts |
 | :-: | :--- | :--- | :---: | :---: | :--- |
-| 1 | `tqr-core` | `tqr-core/` | `2.3.0` | **Public** (`--public`, `MIT`) | Microkernel (`67` modules), pure-safe Rust (`12` stdio RPC opcodes), `24` `@hookspec`, Plugin Manager, Observability, Evolution, `76` CLI, `20` MCP, `76` routes |
-| 2 | `tqr-genesis` | `tqr-genesis/` | `2.3.0` | **Private** (`--private`) | Bare-stdlib (`0` deps) Spec-as-Source kit: `compile_genome.py`, `5` AST lockfiles, `--compile-pack`, dual-mode `ConformanceBench v2` (`Suites A/B/C`) |
-| 3 | `tqr-maintenance` | `tqr-maintenance/` | `2.3.0` | **Private** (`--private`) | Day-2 plugin: intake router, drift/heal, SemVer co-evolution waves, `service:evolution-homeostasis`, `github-export --owner toqkor`, `export-portable`, external plugins |
+| 1 | `tqr-core` | `tqr-core/` | `2.5.0` | **Public** (`--public`, `MIT`) | Microkernel (`67` modules), pure-safe Rust (`12` stdio RPC opcodes), `24` `@hookspec`, Plugin Manager, Observability, Evolution, 96 GB Blackwell compute routing, `76` CLI, `20` MCP, `76` routes |
+| 2 | `tqr-genesis` | `tqr-genesis/` | `2.5.0` | **Private** (`--private`) | Bare-stdlib (`0` deps) Spec-as-Source kit: `compile_genome.py`, `5` AST lockfiles, `--compile-pack`, dual-mode `ConformanceBench v2` (`Suites A/B/C`) |
+| 3 | `tqr-maintenance` | `tqr-maintenance/` | `2.5.0` | **Private** (`--private`) | Day-2 plugin: intake router, 8-vector drift/heal, SemVer co-evolution waves, `service:evolution-homeostasis`, `github-export --owner toqkor`, `export-portable`, external plugins |
 
 ### 13.2 Tier-1 Starter Batteries (12 Repos, `tqr-packs/batteries/` -> `toqkor/tqr-packs` Public)
 

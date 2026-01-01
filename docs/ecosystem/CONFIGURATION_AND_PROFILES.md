@@ -194,6 +194,23 @@ Switch operating profiles cleanly without duplicating directories:
 
 Store credentials exclusively in `~/.config/<slug>/secrets/*.env` (`chmod 0700` on `secrets/`, `chmod 0600` on `.env` files). Reference files solely by relative name (`^secrets/[A-Za-z0-9._-]+\.env$`) and keep raw values out of TOML and Git repos. Store WSL2 files strictly on native `ext4`, and record only SHA-256 hashes in generation manifests.
 
+### 3.5 Antigravity CLI (`agy`) MCP Permission Allowlist
+
+When `tqr-mcp` runs inside the native Antigravity plugin bundle (`~/.gemini/config/plugins/<slug>/mcp_config.json`), `agy` namespaces the MCP server ID as `<slug>_<slug>-mcp` (for default `tqr`, `tqr_tqr-mcp`). To allow all read-only and governance MCP tools without repeated confirmation prompts, operators configure the host permission allowlist directly via `/permissions` (`Global` -> `Allowlist` -> `A`) or in their user-managed `~/.gemini/antigravity-cli/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp(tqr_tqr-mcp/*)",
+      "mcp(tqr-mcp/*)"
+    ]
+  }
+}
+```
+
+TQR never writes to `~/.gemini/antigravity-cli/settings.json` directly because host permission stores remain strictly under human operator control. Run `tqr-maintenance agy status --json` to inspect the advisory `mcp_always_allow_rule` for your active slug.
+
 ---
 
 ## 4. Schema Validation and Safe Mutation Commands

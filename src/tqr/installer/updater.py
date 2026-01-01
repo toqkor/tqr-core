@@ -496,6 +496,7 @@ def run_update(
     agy_binary: str | None = None,
     validate_agy: bool = True,
     inject_post_update_failure: bool = False,
+    registry: PackRegistry | None = None,
 ) -> UpdateResult:
     """Execute transactional Day-2 update: schema migration, lock refresh, generation, adapt, shims."""
     if config is not None and profile is not None and profile != config.active_profile:
@@ -627,7 +628,15 @@ def run_update(
 
     try:
         fresh_cfg = load_config(config_dir=cfg_root, profile=resolved_cfg.active_profile)
-        fresh_reg = PackRegistry.discover(fresh_cfg)
+        can_reuse_registry = (
+            registry is not None
+            and not lock_changed
+            and not schema_migrated
+            and profile_switched is None
+            and Path(registry.config.config_dir) == Path(fresh_cfg.config_dir)
+            and registry.config.active_profile == fresh_cfg.active_profile
+        )
+        fresh_reg = registry if can_reuse_registry and registry is not None else PackRegistry.discover(fresh_cfg)
         if fresh_reg.load_errors:
             post_errors.extend(f"pack_load: {e}" for e in fresh_reg.load_errors)
 

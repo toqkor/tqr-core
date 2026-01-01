@@ -658,11 +658,11 @@ def test_fastapi_zero_domain_core_and_dynamic_synthetic_pack_router(tmp_path: Pa
     health_data = health_resp.json()
     assert health_data["status"] == "ok"
     assert health_data["display_name"] == "TQR"
-    assert health_data["version"] == "2.4.0"
+    assert health_data["version"] == "2.5.0"
 
     openapi = base_client.get("/openapi.json").json()
     assert openapi["info"]["title"] == "TQR Cognitive OS & Governance Server"
-    assert openapi["info"]["version"] == "2.4.0"
+    assert openapi["info"]["version"] == "2.5.0"
     assert len(CORE_API_ROUTES) == 76
     assert set(openapi["paths"].keys()) == CORE_API_ROUTES
 

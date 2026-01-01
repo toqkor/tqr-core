@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 from collections.abc import Mapping, Sequence
@@ -31,9 +32,14 @@ def _canonical_bytes(payload: bytes | str | dict[str, Any] | list[Any]) -> bytes
     ).encode("utf-8")
 
 
+def _sha256_hex(data: bytes) -> str:
+    """Compute scalar SHA-256 hex digest directly via OpenSSL-backed hashlib."""
+    return hashlib.sha256(data).hexdigest()
+
+
 def compute_sha256(payload: bytes | str | dict[str, Any] | list[Any]) -> str:
-    """Compute SHA-256 hex digest using the active dual-kernel backend."""
-    return get_kernel().sha256_hex(_canonical_bytes(payload))
+    """Compute SHA-256 hex digest for a canonicalized payload."""
+    return _sha256_hex(_canonical_bytes(payload))
 
 
 def compute_merkle_root(leaves: Sequence[str]) -> str:

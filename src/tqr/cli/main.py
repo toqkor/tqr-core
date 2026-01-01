@@ -11,7 +11,7 @@ from tqr import __version__
 from tqr.cli import commands_core as core
 from tqr.cli import commands_extended as ext
 from tqr.config import TqrConfig, load_config
-from tqr.sdk.registry import PackRegistry
+from tqr.sdk.registry import LazyPackRegistry, PackRegistry
 
 CORE_COMMANDS: tuple[str, ...] = (
     "doctor",
@@ -91,6 +91,31 @@ CORE_COMMANDS: tuple[str, ...] = (
     "workflow",
     "wsl",
 )
+
+_CORE_COMMAND_SET: frozenset[str] = frozenset(CORE_COMMANDS)
+
+
+def _can_use_lazy_registry(raw_argv: list[str]) -> bool:
+    """Return True when raw_argv selects --version or a built-in CORE_COMMANDS subcommand."""
+    idx = 0
+    total = len(raw_argv)
+    while idx < total:
+        tok = raw_argv[idx]
+        if tok in ("-h", "--help"):
+            return False
+        if tok == "--version":
+            return True
+        if tok in ("--config-dir", "--profile"):
+            idx += 2
+            continue
+        if tok.startswith(("--config-dir=", "--profile=")):
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok in _CORE_COMMAND_SET
+    return False
 
 
 def _extract_pre_flags(argv: list[str]) -> tuple[Path | None, str | None]:
@@ -646,7 +671,8 @@ def build_parser(
     ext.register_extended_commands(subparsers)
 
     # Dynamic pack CLI command registration (ZERO hardcoded domain subcommands).
-    resolved_registry.pm.hook.register_cli_commands(subparsers=subparsers)
+    if not getattr(resolved_registry, "_defer_cli_registration", False):
+        resolved_registry.pm.hook.register_cli_commands(subparsers=subparsers)
 
     return parser, resolved_config, resolved_registry
 
@@ -666,9 +692,13 @@ def main(
         cfg_dir, profile = _extract_pre_flags(raw_argv)
         config = load_config(config_dir=cfg_dir, profile=profile)
 
+    effective_registry = registry
+    if effective_registry is None and _can_use_lazy_registry(raw_argv):
+        effective_registry = LazyPackRegistry(config=config)
+
     parser, resolved_config, resolved_registry = build_parser(
         config=config,
-        registry=registry,
+        registry=effective_registry,
     )
     args = parser.parse_args(raw_argv)
 

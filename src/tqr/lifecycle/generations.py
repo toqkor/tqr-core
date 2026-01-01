@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from tqr.config import is_secret_config_relpath
+from tqr.kernel.rust_bridge import try_rust_batch_hash_and_collect
 from tqr.lifecycle.transactions import (
     ExecutionPlan,
     LegacyImmutabilityError,
@@ -132,6 +133,7 @@ def verify_generation_merkle(generation_dir: Path) -> tuple[bool, str]:
                 cand = config_snap_dir / rel_str
                 if not cand.is_file() or cand.is_symlink():
                     return False, f"Missing snapshotted config file in {gen_root.name}: {rel_str}"
+        to_verify: list[tuple[str, Path, str]] = []
         for snap_file in sorted(config_snap_dir.rglob("*")):
             if snap_file.is_dir():
                 continue
@@ -141,12 +143,31 @@ def verify_generation_merkle(generation_dir: Path) -> tuple[bool, str]:
             expected_digest = recorded_digests.get(rel_str)
             if expected_digest is None:
                 return False, f"Unrecorded file inside generation snapshot {gen_root.name}: {rel_str}"
-            actual_digest, _ = sha256_file(snap_file)
-            if not hmac.compare_digest(actual_digest, expected_digest):
-                return (
-                    False,
-                    f"Config snapshot digest mismatch in {gen_root.name} for {rel_str}",
-                )
+            to_verify.append((rel_str, snap_file, expected_digest))
+
+        if to_verify:
+            rust_results = try_rust_batch_hash_and_collect(
+                submode=1,
+                allowed_roots=[str(config_snap_dir.resolve())],
+                entries=[(rel, str(fp), exp) for rel, fp, exp in to_verify],
+            )
+            if rust_results is not None and len(rust_results) == len(to_verify):
+                for (rel_str, _snap_file, _expected_digest), (status, _actual, _sz) in zip(
+                    to_verify, rust_results, strict=True
+                ):
+                    if status != 0:
+                        return (
+                            False,
+                            f"Config snapshot digest mismatch in {gen_root.name} for {rel_str}",
+                        )
+            else:
+                for rel_str, snap_file, expected_digest in to_verify:
+                    actual_digest, _ = sha256_file(snap_file)
+                    if not hmac.compare_digest(actual_digest, expected_digest):
+                        return (
+                            False,
+                            f"Config snapshot digest mismatch in {gen_root.name} for {rel_str}",
+                        )
     else:
         eff_cfg = gen_root / "effective-config.toml"
         expected_cfg_digest = recorded_digests.get("config.toml")
@@ -161,7 +182,7 @@ def verify_generation_merkle(generation_dir: Path) -> tuple[bool, str]:
     return True, computed_root
 
 
-def list_generations(state_dir: Path) -> list[GenerationInfo]:
+def list_generations(state_dir: Path, *, verify: bool = True) -> list[GenerationInfo]:
     """List all committed generations under state_dir/generations sorted oldest-to-newest."""
     state_root = Path(state_dir)
     gens_dir = state_root / "generations"
@@ -189,7 +210,10 @@ def list_generations(state_dir: Path) -> list[GenerationInfo]:
                 merkle_root = manifest.get("merkle_root")
                 tx_id = manifest.get("tx_id")
                 slug = manifest.get("slug")
-                manifest_valid, _ = verify_generation_merkle(child)
+                if verify:
+                    manifest_valid, _ = verify_generation_merkle(child)
+                else:
+                    manifest_valid = isinstance(merkle_root, str) and bool(merkle_root)
             except (OSError, json.JSONDecodeError):
                 manifest_valid = False
         results.append(

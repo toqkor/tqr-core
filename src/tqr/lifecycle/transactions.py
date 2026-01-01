@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from tqr.config import is_secret_config_relpath, iter_declarative_config_files
+from tqr.kernel.rust_bridge import try_rust_verify_wal_chain
 
 _fcntl: Any
 try:
@@ -109,58 +110,187 @@ def compute_merkle_root(entries: Sequence[tuple[str, str]]) -> str:
     return level[0]
 
 
-def verify_wal_chain(wal_path: Path) -> tuple[bool, list[str]]:
-    """Verify hash-chained JSONL WAL integrity using constant-time digest checks."""
-    errors: list[str] = []
-    if not wal_path.exists():
-        return False, [f"WAL file not found: {wal_path}"]
-
-    prev_hash = GENESIS_HASH
-    line_num = 0
+def _verify_wal_chain_stream(
+    wal_path: Path,
+    *,
+    start_offset: int = 0,
+    start_line: int = 1,
+    prev_hash: str = GENESIS_HASH,
+    prior_errors: Sequence[str] = (),
+) -> tuple[bool, list[str]]:
+    """Stream-verify JSONL WAL lines in O(1) memory from an optional byte offset."""
+    errors: list[str] = list(prior_errors)
     try:
-        raw_lines = wal_path.read_text(encoding="utf-8").splitlines()
+        file_size = wal_path.stat().st_size
     except OSError as err:
         return False, [f"Unable to read WAL {wal_path}: {err}"]
 
-    if not raw_lines:
+    if file_size == 0 and start_offset == 0:
         return False, [f"WAL file is empty: {wal_path}"]
 
-    for line_num, raw in enumerate(raw_lines, start=1):
-        if not raw.strip():
-            continue
-        try:
-            entry = json.loads(raw)
-        except json.JSONDecodeError as err:
-            errors.append(f"Invalid JSON at WAL line {line_num}: {err}")
-            break
-        if not isinstance(entry, dict):
-            errors.append(f"Non-object WAL record at line {line_num}")
-            break
-        recorded_prev = str(entry.get("prev_hash", ""))
-        if not hmac.compare_digest(recorded_prev, prev_hash):
-            errors.append(f"WAL prev_hash break at line {line_num}")
-        recorded_hash = str(entry.get("entry_hash", ""))
-        payload = {k: v for k, v in entry.items() if k != "entry_hash"}
-        expected_hash = sha256_bytes(canonical_json(payload).encode("utf-8"))
-        if not hmac.compare_digest(recorded_hash, expected_hash):
-            errors.append(f"WAL entry_hash mismatch at line {line_num}")
-        prev_hash = recorded_hash
+    cur_prev = prev_hash
+    line_num = start_line if start_line >= 1 else 1
+    try:
+        with wal_path.open("rb") as handle:
+            if start_offset > 0:
+                handle.seek(start_offset, os.SEEK_SET)
+            for raw_bytes in handle:
+                try:
+                    raw = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError as err:
+                    errors.append(f"Invalid JSON at WAL line {line_num}: {err}")
+                    break
+                stripped = raw.strip()
+                if not stripped:
+                    line_num += 1
+                    continue
+                try:
+                    entry = json.loads(stripped)
+                except json.JSONDecodeError as err:
+                    errors.append(f"Invalid JSON at WAL line {line_num}: {err}")
+                    break
+                if not isinstance(entry, dict):
+                    errors.append(f"Non-object WAL record at line {line_num}")
+                    break
+                recorded_prev = str(entry.get("prev_hash", ""))
+                if not hmac.compare_digest(recorded_prev, cur_prev):
+                    errors.append(f"WAL prev_hash break at line {line_num}")
+                recorded_hash = str(entry.pop("entry_hash", ""))
+                expected_hash = sha256_bytes(canonical_json(entry).encode("utf-8"))
+                if not hmac.compare_digest(recorded_hash, expected_hash):
+                    errors.append(f"WAL entry_hash mismatch at line {line_num}")
+                cur_prev = recorded_hash
+                line_num += 1
+    except OSError as err:
+        return False, [f"Unable to read WAL {wal_path}: {err}"]
 
     return len(errors) == 0, errors
 
 
+def verify_wal_chain(wal_path: Path) -> tuple[bool, list[str]]:
+    """Verify hash-chained JSONL WAL integrity using Opcode 16 Rust verifier or streaming Python."""
+    if not wal_path.exists():
+        return False, [f"WAL file not found: {wal_path}"]
+
+    rust_res = try_rust_verify_wal_chain(wal_path, genesis_hash=GENESIS_HASH)
+    if rust_res is not None:
+        if rust_res.get("mode") == 0:
+            return bool(rust_res.get("valid", False)), list(rust_res.get("errors", []))
+        if rust_res.get("mode") == 1:
+            return _verify_wal_chain_stream(
+                wal_path,
+                start_offset=int(rust_res.get("resume_byte_offset", 0)),
+                start_line=int(rust_res.get("resume_line_num", 1)),
+                prev_hash=str(rust_res.get("resume_prev_hash", GENESIS_HASH)),
+                prior_errors=rust_res.get("prior_errors", ()),
+            )
+
+    return _verify_wal_chain_stream(wal_path)
+
+
 def _read_wal_tail(wal_path: Path) -> tuple[int, str]:
-    """Return (last_seq, last_entry_hash) from an existing WAL, or (0, GENESIS_HASH)."""
+    """Return (last_seq, last_entry_hash) in O(1) by seeking backward from EOF."""
     if not wal_path.exists():
         return 0, GENESIS_HASH
-    lines = [ln for ln in wal_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    if not lines:
-        return 0, GENESIS_HASH
-    last = json.loads(lines[-1])
-    return int(last.get("seq", len(lines))), str(last.get("entry_hash", GENESIS_HASH))
+    with wal_path.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        file_len = fh.tell()
+        if file_len == 0:
+            return 0, GENESIS_HASH
+        chunk_size = 8192
+        read_end = file_len
+        buf = b""
+        while read_end > 0:
+            chunk_start = max(0, read_end - chunk_size)
+            fh.seek(chunk_start, os.SEEK_SET)
+            chunk = fh.read(read_end - chunk_start)
+            buf = chunk + buf
+            read_end = chunk_start
+            stripped = buf.rstrip()
+            if not stripped:
+                buf = b""
+                continue
+            nl_idx = stripped.rfind(b"\n")
+            if nl_idx != -1:
+                last = json.loads(stripped[nl_idx + 1 :].decode("utf-8"))
+                return int(last.get("seq", 1)), str(last.get("entry_hash", GENESIS_HASH))
+            if read_end == 0:
+                last = json.loads(stripped.decode("utf-8"))
+                return int(last.get("seq", 1)), str(last.get("entry_hash", GENESIS_HASH))
+    return 0, GENESIS_HASH
 
 
 _WAL_THREAD_LOCK = threading.Lock()
+_BATCH_FAST_KINDS: frozenset[str] = frozenset(
+    {"mkdir", "write_file", "merge_json", "merge_block", "copy_file", "symlink", "remove_file"}
+)
+
+
+@contextlib.contextmanager
+def _wal_file_lock(wal_path: Path) -> Iterator[None]:
+    """Acquire exclusive thread + POSIX flock on wal_path's sibling lock file."""
+    wal_path = Path(wal_path)
+    wal_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = wal_path.parent / f".{wal_path.name}.lock"
+    with _WAL_THREAD_LOCK:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            with contextlib.suppress(OSError):
+                os.chmod(lock_path, 0o600)
+            if _fcntl is not None:
+                _fcntl.flock(lock_fd, _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if _fcntl is not None:
+                    with contextlib.suppress(OSError):
+                        _fcntl.flock(lock_fd, _fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
+def _write_wal_bytes_locked(wal_path: Path, data: bytes) -> None:
+    """Append pre-encoded WAL JSONL bytes and fsync once under caller's WAL lock."""
+    if not data:
+        return
+    wal_fd = os.open(str(wal_path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+    try:
+        with contextlib.suppress(OSError):
+            os.chmod(wal_path, 0o600)
+        with os.fdopen(wal_fd, "ab") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(wal_fd)
+        raise
+
+
+def _encode_wal_record(
+    *,
+    seq: int,
+    prev_hash: str,
+    tx_id: str,
+    action: str,
+    target: Path | str,
+    details: dict[str, Any] | None = None,
+    timestamp: str | None = None,
+) -> tuple[dict[str, Any], bytes]:
+    """Build one canonical hash-chained WAL entry and its UTF-8 JSONL line bytes."""
+    payload: dict[str, Any] = {
+        "action": action,
+        "details": details or {},
+        "prev_hash": prev_hash,
+        "seq": seq + 1,
+        "target": str(target),
+        "timestamp": timestamp if timestamp is not None else utc_now_iso(),
+        "tx_id": tx_id,
+    }
+    entry_hash = sha256_bytes(canonical_json(payload).encode("utf-8"))
+    entry = dict(payload)
+    entry["entry_hash"] = entry_hash
+    return entry, (canonical_json(entry) + "\n").encode("utf-8")
 
 
 def append_wal_entry(
@@ -173,53 +303,18 @@ def append_wal_entry(
 ) -> dict[str, Any]:
     """Append one hash-chained entry to wal.jsonl under flock + 0600 + fsync."""
     wal_path = Path(wal_path)
-    wal_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = wal_path.parent / f".{wal_path.name}.lock"
-    with _WAL_THREAD_LOCK:
-        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            with contextlib.suppress(OSError):
-                os.chmod(lock_path, 0o600)
-            if _fcntl is not None:
-                _fcntl.flock(lock_fd, _fcntl.LOCK_EX)
-            try:
-                seq, prev_hash = _read_wal_tail(wal_path)
-                payload: dict[str, Any] = {
-                    "action": action,
-                    "details": details or {},
-                    "prev_hash": prev_hash,
-                    "seq": seq + 1,
-                    "target": str(target),
-                    "timestamp": utc_now_iso(),
-                    "tx_id": tx_id,
-                }
-                entry_hash = sha256_bytes(canonical_json(payload).encode("utf-8"))
-                entry = dict(payload)
-                entry["entry_hash"] = entry_hash
-                line_bytes = (canonical_json(entry) + "\n").encode("utf-8")
-                wal_fd = os.open(
-                    str(wal_path),
-                    os.O_CREAT | os.O_WRONLY | os.O_APPEND,
-                    0o600,
-                )
-                try:
-                    with contextlib.suppress(OSError):
-                        os.chmod(wal_path, 0o600)
-                    with os.fdopen(wal_fd, "ab") as handle:
-                        handle.write(line_bytes)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except BaseException:
-                    with contextlib.suppress(OSError):
-                        os.close(wal_fd)
-                    raise
-                return entry
-            finally:
-                if _fcntl is not None:
-                    with contextlib.suppress(OSError):
-                        _fcntl.flock(lock_fd, _fcntl.LOCK_UN)
-        finally:
-            os.close(lock_fd)
+    with _wal_file_lock(wal_path):
+        seq, prev_hash = _read_wal_tail(wal_path)
+        entry, line_bytes = _encode_wal_record(
+            seq=seq,
+            prev_hash=prev_hash,
+            tx_id=tx_id,
+            action=action,
+            target=target,
+            details=details,
+        )
+        _write_wal_bytes_locked(wal_path, line_bytes)
+        return entry
 
 
 def atomic_write_bytes(target: Path, data: bytes, *, mode: int | None = None) -> None:
@@ -309,16 +404,53 @@ def transaction_lock(state_dir: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def _is_within_path(candidate: Path, protected_root: Path) -> bool:
+def _path_is_equal_or_descendant(cand_str: str, root_str: str) -> bool:
+    if cand_str == root_str:
+        return True
+    prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    return cand_str.startswith(prefix)
+
+
+def _resolve_with_parent_cache(path_abs: str, parent_cache: dict[str, str]) -> str:
+    parent_str, name = os.path.split(path_abs)
+    if not name:
+        cached_root = parent_cache.get(path_abs)
+        if cached_root is None:
+            cached_root = os.path.realpath(path_abs)
+            parent_cache[path_abs] = cached_root
+        return cached_root
+    if os.path.islink(path_abs):
+        return os.path.realpath(path_abs)
+    parent_real = parent_cache.get(parent_str)
+    if parent_real is None:
+        parent_real = os.path.realpath(parent_str)
+        parent_cache[parent_str] = parent_real
+    return os.path.join(parent_real, name)
+
+
+def _is_within_path(
+    candidate: Path,
+    protected_root: Path,
+    *,
+    parent_cache: dict[str, str] | None = None,
+    resolved_root: tuple[str, str] | None = None,
+) -> bool:
     """Return True if candidate resolves to protected_root or any descendant inside it."""
     try:
-        cand_norm = Path(os.path.abspath(str(candidate)))
-        root_norm = Path(os.path.abspath(str(protected_root)))
-        if cand_norm == root_norm or root_norm in cand_norm.parents:
+        cand_abs = os.path.abspath(str(candidate))
+        if resolved_root is not None:
+            root_abs, root_real = resolved_root
+        else:
+            root_abs = os.path.abspath(str(protected_root))
+            root_real = os.path.realpath(root_abs)
+        if _path_is_equal_or_descendant(cand_abs, root_abs):
             return True
-        cand_real = Path(candidate).resolve(strict=False)
-        root_real = Path(protected_root).resolve(strict=False)
-        return cand_real == root_real or root_real in cand_real.parents
+        cand_real = (
+            _resolve_with_parent_cache(cand_abs, parent_cache)
+            if parent_cache is not None
+            else os.path.realpath(cand_abs)
+        )
+        return _path_is_equal_or_descendant(cand_real, root_real)
     except OSError:
         return False
 
@@ -521,22 +653,44 @@ class TransactionEngine:
         self.slug = slug
         self.display_name = display_name
         self.legacy_guard_paths: tuple[Path, ...] = tuple(Path(p) for p in legacy_guard_paths)
+        self._resolved_legacy_guards: tuple[tuple[str, str], ...] = tuple(
+            (os.path.abspath(str(p)), os.path.realpath(os.path.abspath(str(p))))
+            for p in self.legacy_guard_paths
+        )
         self._executed_moves: list[tuple[Path, Path]] = []
 
-    def _assert_not_legacy(self, path: Path, operation: str) -> None:
+    def _assert_not_legacy(
+        self,
+        path: Path,
+        operation: str,
+        *,
+        parent_cache: dict[str, str] | None = None,
+    ) -> None:
         """Fail closed if path lies inside any permanently preserved legacy workspace."""
-        for guarded in self.legacy_guard_paths:
-            if _is_within_path(path, guarded):
+        for guarded, resolved_guard in zip(
+            self.legacy_guard_paths, self._resolved_legacy_guards, strict=True
+        ):
+            if _is_within_path(
+                path,
+                guarded,
+                parent_cache=parent_cache,
+                resolved_root=resolved_guard,
+            ):
                 raise LegacyImmutabilityError(
                     f"Blocked {operation} on permanently preserved legacy path: {path}"
                 )
 
     def _validate_plan_guards(self, plan: ExecutionPlan) -> None:
         """Check every action in plan against legacy immutability guards prior to execution."""
+        if not self.legacy_guard_paths:
+            return
+        parent_cache: dict[str, str] = {}
         for action in plan.actions:
-            self._assert_not_legacy(action.target, action.kind)
+            self._assert_not_legacy(action.target, action.kind, parent_cache=parent_cache)
             if action.kind == "move_path" and action.source is not None:
-                self._assert_not_legacy(action.source, "move_path(source)")
+                self._assert_not_legacy(
+                    action.source, "move_path(source)", parent_cache=parent_cache
+                )
 
     @staticmethod
     def _snapshot_path(path: Path) -> _PreTxEntry:
@@ -623,6 +777,11 @@ class TransactionEngine:
             cursor = cursor.parent
         created_dirs.extend(reversed(missing))
 
+    @staticmethod
+    def _ensure_snapshot(snapshots: dict[Path, _PreTxEntry] | None, path: Path) -> None:
+        if snapshots is not None and path not in snapshots:
+            snapshots[path] = TransactionEngine._snapshot_path(path)
+
     def _apply_action(
         self,
         action: PlanAction,
@@ -630,29 +789,51 @@ class TransactionEngine:
         created_files_meta: list[dict[str, Any]],
         created_symlinks_meta: list[dict[str, str]],
         shell_blocks_meta: list[dict[str, str]],
+        snapshots: dict[Path, _PreTxEntry] | None = None,
     ) -> dict[str, Any]:
-        """Execute one PlanAction atomically and return WAL detail metadata."""
+        """Execute one PlanAction atomically (skipping unchanged files) and return WAL metadata."""
         target = action.target
         if action.kind == "mkdir":
             existed = target.exists()
             if not existed:
+                self._ensure_snapshot(snapshots, target)
                 self._track_parent_dirs(target, created_dirs)
-            target.mkdir(parents=True, exist_ok=True)
+                target.mkdir(parents=True, exist_ok=True)
             if action.mode is not None:
-                os.chmod(target, stat.S_IMODE(action.mode))
+                desired_mode = stat.S_IMODE(action.mode)
+                cur_mode = stat.S_IMODE(target.stat().st_mode) if existed else None
+                if not existed or cur_mode != desired_mode:
+                    self._ensure_snapshot(snapshots, target)
+                    os.chmod(target, desired_mode)
             return {
                 "created_by_tx": not existed,
                 "mode": format_mode(action.mode) if action.mode is not None else "0755",
             }
 
         if action.kind in ("write_file", "merge_json", "merge_block"):
-            self._track_parent_dirs(target.parent, created_dirs)
             content = action.content if action.content is not None else ""
-            file_mode = action.mode if action.mode is not None else (
-                0o600 if action.is_secret else 0o644
+            raw_bytes = content.encode("utf-8")
+            file_mode = stat.S_IMODE(
+                action.mode if action.mode is not None else (0o600 if action.is_secret else 0o644)
             )
-            atomic_write_text(target, content, mode=file_mode)
-            digest, size = sha256_file(target)
+            digest = sha256_bytes(raw_bytes)
+            size = len(raw_bytes)
+            unchanged = False
+            if not target.is_symlink() and target.is_file():
+                try:
+                    st = target.stat()
+                    if (
+                        stat.S_IMODE(st.st_mode) == file_mode
+                        and st.st_size == size
+                        and target.read_bytes() == raw_bytes
+                    ):
+                        unchanged = True
+                except OSError:
+                    unchanged = False
+            if not unchanged:
+                self._ensure_snapshot(snapshots, target)
+                self._track_parent_dirs(target.parent, created_dirs)
+                atomic_write_bytes(target, raw_bytes, mode=file_mode)
             created_files_meta.append(
                 {
                     "path": str(target),
@@ -679,13 +860,28 @@ class TransactionEngine:
         if action.kind == "copy_file":
             if action.source is None or not action.source.exists():
                 raise FileNotFoundError(f"Copy source missing: {action.source}")
-            self._track_parent_dirs(target.parent, created_dirs)
             raw_bytes = action.source.read_bytes()
-            file_mode = action.mode if action.mode is not None else (
-                0o600 if action.is_secret else 0o644
+            file_mode = stat.S_IMODE(
+                action.mode if action.mode is not None else (0o600 if action.is_secret else 0o644)
             )
-            atomic_write_bytes(target, raw_bytes, mode=file_mode)
-            digest, size = sha256_file(target)
+            digest = sha256_bytes(raw_bytes)
+            size = len(raw_bytes)
+            unchanged = False
+            if not target.is_symlink() and target.is_file():
+                try:
+                    st = target.stat()
+                    if (
+                        stat.S_IMODE(st.st_mode) == file_mode
+                        and st.st_size == size
+                        and target.read_bytes() == raw_bytes
+                    ):
+                        unchanged = True
+                except OSError:
+                    unchanged = False
+            if not unchanged:
+                self._ensure_snapshot(snapshots, target)
+                self._track_parent_dirs(target.parent, created_dirs)
+                atomic_write_bytes(target, raw_bytes, mode=file_mode)
             created_files_meta.append(
                 {
                     "path": str(target),
@@ -705,25 +901,32 @@ class TransactionEngine:
         if action.kind == "symlink":
             if action.link_target is None:
                 raise ValueError(f"Symlink action missing link_target for {target}")
-            self._track_parent_dirs(target.parent, created_dirs)
-            atomic_symlink(target, action.link_target)
+            unchanged = target.is_symlink() and os.readlink(target) == action.link_target
+            if not unchanged:
+                self._ensure_snapshot(snapshots, target)
+                self._track_parent_dirs(target.parent, created_dirs)
+                atomic_symlink(target, action.link_target)
             created_symlinks_meta.append({"path": str(target), "target": action.link_target})
             return {"target": action.link_target}
 
         if action.kind == "chmod":
             if action.mode is None:
                 raise ValueError(f"chmod action missing mode for {target}")
+            self._ensure_snapshot(snapshots, target)
             os.chmod(target, stat.S_IMODE(action.mode))
             return {"mode": format_mode(action.mode)}
 
         if action.kind == "remove_file":
             if target.is_symlink() or target.is_file():
+                self._ensure_snapshot(snapshots, target)
                 target.unlink()
             return {"removed": True}
 
         if action.kind == "move_path":
             if action.source is None or not action.source.exists():
                 raise FileNotFoundError(f"Move source missing: {action.source}")
+            self._ensure_snapshot(snapshots, action.source)
+            self._ensure_snapshot(snapshots, target)
             self._track_parent_dirs(target.parent, created_dirs)
             target.parent.mkdir(parents=True, exist_ok=True)
             moved_to = Path(shutil.move(str(action.source), str(target)))
@@ -731,6 +934,7 @@ class TransactionEngine:
             return {"source": str(action.source), "moved": True}
 
         if action.kind == "sqlite_exec":
+            self._ensure_snapshot(snapshots, target)
             self._track_parent_dirs(target.parent, created_dirs)
             sql = action.content or ""
             with contextlib.closing(sqlite3.connect(str(target))) as conn, conn:
@@ -750,10 +954,10 @@ class TransactionEngine:
     ) -> TransactionResult:
         """Execute plan transactionally, or return a zero-mutation preview under dry_run=True."""
         self._validate_plan_guards(plan)
-        preview = plan.preview_text()
         tx_id = f"tx-{plan.operation}-{uuid.uuid4().hex[:12]}"
 
         if dry_run:
+            preview = plan.preview_text()
             return TransactionResult(
                 tx_id=tx_id,
                 operation=plan.operation,
@@ -769,6 +973,11 @@ class TransactionEngine:
                 preview=preview,
                 error=None,
             )
+
+        preview = (
+            f"ExecutionPlan: operation={plan.operation} slug={plan.slug} "
+            f"actions={len(plan.actions)}"
+        )
 
         created_dirs: list[Path] = []
         # Record missing state_dir ancestors prior to acquiring state_dir/.tx.lock.
@@ -821,21 +1030,15 @@ class TransactionEngine:
         committed_gen_dir: Path | None = None
         actions_executed = 0
 
-        # Snapshot key state files before any write so rollback achieves exact pre-tx restoration.
-        state_files_to_snapshot: list[Path] = [wal_path, current_link]
+        # O(1) WAL rollback anchor (truncate back to pre-tx size instead of copying multi-MB WAL).
+        wal_existed = wal_path.exists()
+        wal_pre_size = wal_path.stat().st_size if wal_existed else 0
+        # Snapshot small state control files before any write; action targets use lazy snapshotting.
+        state_files_to_snapshot: list[Path] = [current_link]
         if write_install_receipt:
             state_files_to_snapshot.append(install_receipt_path)
         for state_file in state_files_to_snapshot:
             snapshots[state_file] = self._snapshot_path(state_file)
-        for action in plan.actions:
-            if action.target not in snapshots:
-                snapshots[action.target] = self._snapshot_path(action.target)
-            if (
-                action.source is not None
-                and action.kind == "move_path"
-                and action.source not in snapshots
-            ):
-                snapshots[action.source] = self._snapshot_path(action.source)
 
         try:
             self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -852,39 +1055,132 @@ class TransactionEngine:
                 tmp_stage_dir.mkdir(parents=True, exist_ok=False)
                 os.chmod(tmp_stage_dir, 0o700)
 
-            append_wal_entry(
-                wal_path,
-                tx_id=tx_id,
-                action="TX_BEGIN",
-                target=self.state_dir,
-                details={
-                    "operation": plan.operation,
-                    "generation": gen_id,
-                    "slug": plan.slug,
-                    "planned_actions": len(plan.actions),
-                },
-            )
+            tx_begin_details: dict[str, Any] = {
+                "operation": plan.operation,
+                "generation": gen_id,
+                "slug": plan.slug,
+                "planned_actions": len(plan.actions),
+            }
 
-            for step_index, action in enumerate(plan.actions, start=1):
-                if fail_at_step is not None and step_index == fail_at_step:
-                    raise TransactionFailureError(
-                        f"Injected failure at step {step_index}: {action.description}"
+            rust_batch_res: dict[str, Any] | None = None
+            can_use_rust_batch = (
+                fail_at_step is None
+                and doctor_check is None
+                and all(act.kind in _BATCH_FAST_KINDS for act in plan.actions)
+            )
+            if can_use_rust_batch:
+                from tqr.kernel.rust_bridge import try_rust_apply_tx_batch
+
+                batch_items: list[dict[str, Any]] = []
+                for act in plan.actions:
+                    if act.kind == "mkdir":
+                        batch_items.append(
+                            {"kind": "mkdir", "target": str(act.target), "mode": act.mode}
+                        )
+                    elif act.kind in ("write_file", "merge_json", "merge_block"):
+                        fmode = stat.S_IMODE(
+                            act.mode if act.mode is not None else (0o600 if act.is_secret else 0o644)
+                        )
+                        batch_items.append(
+                            {
+                                "kind": act.kind,
+                                "target": str(act.target),
+                                "mode": fmode,
+                                "is_secret": act.is_secret,
+                                "slug": str(act.metadata.get("slug", self.slug)),
+                                "content_bytes": (act.content or "").encode("utf-8"),
+                            }
+                        )
+                    elif act.kind == "copy_file":
+                        if act.source is None:
+                            raise FileNotFoundError("Copy source missing: None")
+                        fmode = stat.S_IMODE(
+                            act.mode if act.mode is not None else (0o600 if act.is_secret else 0o644)
+                        )
+                        batch_items.append(
+                            {
+                                "kind": "copy_file",
+                                "target": str(act.target),
+                                "source": str(act.source),
+                                "mode": fmode,
+                                "is_secret": act.is_secret,
+                            }
+                        )
+                    elif act.kind == "symlink":
+                        if act.link_target is None:
+                            raise ValueError(f"Symlink action missing link_target for {act.target}")
+                        batch_items.append(
+                            {
+                                "kind": "symlink",
+                                "target": str(act.target),
+                                "link_target": act.link_target,
+                            }
+                        )
+                    elif act.kind == "remove_file":
+                        batch_items.append({"kind": "remove_file", "target": str(act.target)})
+
+                with _wal_file_lock(wal_path):
+                    rust_batch_res = try_rust_apply_tx_batch(
+                        wal_path=wal_path,
+                        tx_id=tx_id,
+                        timestamp=utc_now_iso(),
+                        tx_begin_target=self.state_dir,
+                        tx_begin_details_json=canonical_json(tx_begin_details),
+                        actions=batch_items,
                     )
-                details = self._apply_action(
-                    action,
-                    created_dirs,
-                    created_files_meta,
-                    created_symlinks_meta,
-                    shell_blocks_meta,
-                )
-                actions_executed += 1
-                append_wal_entry(
-                    wal_path,
-                    tx_id=tx_id,
-                    action=action.kind.upper(),
-                    target=action.target,
-                    details=details,
-                )
+
+            if rust_batch_res is not None:
+                created_dirs.extend(Path(d) for d in rust_batch_res["created_dirs"])
+                created_files_meta.extend(rust_batch_res["created_files_meta"])
+                created_symlinks_meta.extend(rust_batch_res["created_symlinks_meta"])
+                shell_blocks_meta.extend(rust_batch_res["shell_blocks_meta"])
+                actions_executed = len(plan.actions)
+            else:
+                with _wal_file_lock(wal_path):
+                    cur_seq, cur_prev_hash = _read_wal_tail(wal_path)
+                    wal_chunks: list[bytes] = []
+                    batch_ts = utc_now_iso()
+                    begin_entry, begin_bytes = _encode_wal_record(
+                        seq=cur_seq,
+                        prev_hash=cur_prev_hash,
+                        tx_id=tx_id,
+                        action="TX_BEGIN",
+                        target=self.state_dir,
+                        details=tx_begin_details,
+                        timestamp=batch_ts,
+                    )
+                    cur_seq = int(begin_entry["seq"])
+                    cur_prev_hash = str(begin_entry["entry_hash"])
+                    wal_chunks.append(begin_bytes)
+
+                    for step_index, action in enumerate(plan.actions, start=1):
+                        if fail_at_step is not None and step_index == fail_at_step:
+                            raise TransactionFailureError(
+                                f"Injected failure at step {step_index}: {action.description}"
+                            )
+                        details = self._apply_action(
+                            action,
+                            created_dirs,
+                            created_files_meta,
+                            created_symlinks_meta,
+                            shell_blocks_meta,
+                            snapshots=snapshots,
+                        )
+                        actions_executed += 1
+                        act_entry, act_bytes = _encode_wal_record(
+                            seq=cur_seq,
+                            prev_hash=cur_prev_hash,
+                            tx_id=tx_id,
+                            action=action.kind.upper(),
+                            target=action.target,
+                            details=details,
+                            timestamp=batch_ts,
+                        )
+                        cur_seq = int(act_entry["seq"])
+                        cur_prev_hash = str(act_entry["entry_hash"])
+                        wal_chunks.append(act_bytes)
+
+                    _write_wal_bytes_locked(wal_path, b"".join(wal_chunks))
 
             if fail_at_step is not None and fail_at_step > len(plan.actions):
                 raise TransactionFailureError(
@@ -901,6 +1197,7 @@ class TransactionEngine:
             config_records, merkle_root = _collect_config_merkle_entries(self.config_dir)
             final_gen_id = gen_id
 
+            staged_symlink_target: str | None = None
             if create_generation and tmp_stage_dir is not None and gen_id is not None:
                 snapshot_relpaths: list[str] = []
                 config_snap_root = tmp_stage_dir / "config"
@@ -958,37 +1255,59 @@ class TransactionEngine:
                 committed_gen_dir = final_gen_dir
                 tmp_stage_dir = None
 
-                append_wal_entry(
-                    wal_path,
-                    tx_id=tx_id,
-                    action="STAGE_GENERATION",
-                    target=final_gen_dir / "manifest.json",
-                    details={"generation": gen_id, "merkle_root": merkle_root},
+                staged_symlink_target = f"generations/{gen_id}"
+                atomic_symlink(current_link, staged_symlink_target)
+                created_symlinks_meta.append(
+                    {"path": str(current_link), "target": staged_symlink_target}
                 )
 
-                symlink_target = f"generations/{gen_id}"
-                atomic_symlink(current_link, symlink_target)
-                created_symlinks_meta.append({"path": str(current_link), "target": symlink_target})
-                append_wal_entry(
-                    wal_path,
-                    tx_id=tx_id,
-                    action="ATOMIC_SYMLINK",
-                    target=current_link,
-                    details={"target": symlink_target},
-                )
+            with _wal_file_lock(wal_path):
+                tail_seq, tail_prev = _read_wal_tail(wal_path)
+                tail_ts = utc_now_iso()
+                tail_chunks: list[bytes] = []
+                if committed_gen_dir is not None and final_gen_id is not None:
+                    stage_entry, stage_bytes = _encode_wal_record(
+                        seq=tail_seq,
+                        prev_hash=tail_prev,
+                        tx_id=tx_id,
+                        action="STAGE_GENERATION",
+                        target=committed_gen_dir / "manifest.json",
+                        details={"generation": final_gen_id, "merkle_root": merkle_root},
+                        timestamp=tail_ts,
+                    )
+                    tail_seq = int(stage_entry["seq"])
+                    tail_prev = str(stage_entry["entry_hash"])
+                    tail_chunks.append(stage_bytes)
 
-            commit_entry = append_wal_entry(
-                wal_path,
-                tx_id=tx_id,
-                action="TX_COMMIT",
-                target=committed_gen_dir if committed_gen_dir is not None else self.state_dir,
-                details={
-                    "operation": plan.operation,
-                    "generation": final_gen_id,
-                    "merkle_root": merkle_root,
-                    "actions_executed": actions_executed,
-                },
-            )
+                    sym_entry, sym_bytes = _encode_wal_record(
+                        seq=tail_seq,
+                        prev_hash=tail_prev,
+                        tx_id=tx_id,
+                        action="ATOMIC_SYMLINK",
+                        target=current_link,
+                        details={"target": staged_symlink_target or f"generations/{final_gen_id}"},
+                        timestamp=tail_ts,
+                    )
+                    tail_seq = int(sym_entry["seq"])
+                    tail_prev = str(sym_entry["entry_hash"])
+                    tail_chunks.append(sym_bytes)
+
+                commit_entry, commit_bytes = _encode_wal_record(
+                    seq=tail_seq,
+                    prev_hash=tail_prev,
+                    tx_id=tx_id,
+                    action="TX_COMMIT",
+                    target=committed_gen_dir if committed_gen_dir is not None else self.state_dir,
+                    details={
+                        "operation": plan.operation,
+                        "generation": final_gen_id,
+                        "merkle_root": merkle_root,
+                        "actions_executed": actions_executed,
+                    },
+                    timestamp=tail_ts,
+                )
+                tail_chunks.append(commit_bytes)
+                _write_wal_bytes_locked(wal_path, b"".join(tail_chunks))
             wal_head_hash = str(commit_entry["entry_hash"])
 
             receipt: dict[str, Any] = {
@@ -1075,6 +1394,13 @@ class TransactionEngine:
                 tmp_stage_dir,
                 executed_moves=self._executed_moves,
             )
+            if wal_existed:
+                if wal_path.exists():
+                    with contextlib.suppress(OSError):
+                        os.truncate(wal_path, wal_pre_size)
+            else:
+                with contextlib.suppress(OSError):
+                    wal_path.unlink(missing_ok=True)
             self._executed_moves = []
             with contextlib.suppress(Exception):
                 from tqr.observability.store import emit_runtime_log

@@ -19,6 +19,7 @@ import platform
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -213,8 +214,9 @@ def probe_local_gpu(*, skip_network: bool = False) -> dict[str, Any]:
 
 
 def probe_colab_gcloud() -> dict[str, Any]:
-    """Probe local `gcloud` CLI and `colab-mcp` availability with zero-overage CU posture."""
+    """Probe local `gcloud`, `colab` (`google-colab-cli`), and `colab-mcp` availability."""
     gcloud_bin = shutil.which("gcloud")
+    colab_cli_bin = shutil.which("colab")
     colab_mcp_bin = shutil.which("colab-mcp")
     cu_env = os.environ.get("TQR_COLAB_CU_REMAINING", "").strip()
     cu_remaining: float | None = None
@@ -226,11 +228,13 @@ def probe_colab_gcloud() -> dict[str, Any]:
     return {
         "gcloud_available": gcloud_bin is not None,
         "gcloud_path": gcloud_bin,
+        "colab_cli_available": colab_cli_bin is not None,
+        "colab_cli_path": colab_cli_bin,
         "colab_mcp_available": colab_mcp_bin is not None,
         "colab_mcp_path": colab_mcp_bin,
         "cu_remaining": cu_remaining,
         "zero_overage_guard": True,
-        "ready": bool(gcloud_bin or colab_mcp_bin),
+        "ready": bool(gcloud_bin or colab_cli_bin or colab_mcp_bin),
     }
 
 
@@ -508,6 +512,24 @@ COLAB_EXECUTION_PRESETS: dict[str, dict[str, Any]] = {
         "requires_approval": True,
         "description": "L4 GPU preset for medium fine-tuning and batch embeddings.",
     },
+    "tpu_v5e": {
+        "id": "tpu_v5e",
+        "accelerator": "tpu-v5e-1",
+        "vram_gb": 16.0,
+        "cu_per_hour": 2.90,
+        "max_duration_min": 90,
+        "requires_approval": True,
+        "description": "16 GB TPU v5e-1 preset for array-compiled training and experiments.",
+    },
+    "tpu_v6e": {
+        "id": "tpu_v6e",
+        "accelerator": "tpu-v6e-1",
+        "vram_gb": 32.0,
+        "cu_per_hour": 4.10,
+        "max_duration_min": 60,
+        "requires_approval": True,
+        "description": "32 GB TPU v6e-1 preset for medium-scale tensor workloads.",
+    },
     "a100_batch": {
         "id": "a100_batch",
         "accelerator": "nvidia-tesla-a100",
@@ -516,6 +538,24 @@ COLAB_EXECUTION_PRESETS: dict[str, dict[str, Any]] = {
         "max_duration_min": 45,
         "requires_approval": True,
         "description": "A100 GPU preset for heavy training under strict CU reserve guard.",
+    },
+    "gpu_96gb_pro": {
+        "id": "gpu_96gb_pro",
+        "accelerator": "gpu-96gb-workstation",
+        "vram_gb": 96.0,
+        "cu_per_hour": 9.50,
+        "max_duration_min": 45,
+        "requires_approval": True,
+        "description": "96 GB high-VRAM workstation GPU preset for 14B open-weights and multimodal batches.",
+    },
+    "gpu_80gb_high": {
+        "id": "gpu_80gb_high",
+        "accelerator": "gpu-80gb-datacenter",
+        "vram_gb": 80.0,
+        "cu_per_hour": 18.00,
+        "max_duration_min": 30,
+        "requires_approval": True,
+        "description": "80 GB datacenter GPU preset for high-throughput training under strict CU reserve.",
     },
 }
 
@@ -704,6 +744,80 @@ def build_colab_runner_plan(
     }
 
 
+def validate_gateway_privacy_posture(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Audit an AI model gateway configuration for supply-chain, privacy, and budget hardening.
+
+    Checks five deterministic invariants:
+    1. Container image pinned by immutable SHA-256 digest (`@sha256:`).
+    2. Zero prompt/response text persistence (`turn_off_message_logging=True`,
+       `store_prompts_in_spend_logs=False`).
+    3. Double-capped spend budgets (`master_budget_usd > 0`, sum of device key budgets <= master).
+    4. Loopback-only local bind (`bind_host` is loopback, never wildcard `0.0.0.0`).
+    5. Fail-closed `local` privacy alias (`local_fallbacks` empty so private data never spills to cloud).
+    """
+    violations: list[str] = []
+    image_ref = str(config.get("image_ref", "")).strip()
+    if "@sha256:" not in image_ref:
+        violations.append("GATEWAY_UNPINNED_IMAGE: image_ref must pin an immutable @sha256: digest.")
+
+    if config.get("turn_off_message_logging") is not True:
+        violations.append("GATEWAY_MESSAGE_LOGGING_ENABLED: turn_off_message_logging must be True.")
+    if config.get("store_prompts_in_spend_logs") is not False:
+        violations.append(
+            "GATEWAY_PROMPTS_IN_SPEND_LOGS: store_prompts_in_spend_logs must be False."
+        )
+
+    master_raw = config.get("master_budget_usd", 0.0)
+    try:
+        master_budget = float(master_raw)
+    except (TypeError, ValueError):
+        master_budget = 0.0
+    if master_budget <= 0.0:
+        violations.append("GATEWAY_MISSING_MASTER_BUDGET: master_budget_usd must be positive.")
+
+    raw_devices = config.get("device_budgets_usd", {})
+    device_sum = 0.0
+    if isinstance(raw_devices, Mapping):
+        for dev_name, dev_val in raw_devices.items():
+            try:
+                num = float(dev_val)
+            except (TypeError, ValueError):
+                violations.append(f"GATEWAY_INVALID_DEVICE_BUDGET: {dev_name!r} is non-numeric.")
+                continue
+            if num <= 0.0:
+                violations.append(f"GATEWAY_NON_POSITIVE_DEVICE_BUDGET: {dev_name!r} <= 0.")
+            device_sum += num
+    if master_budget > 0.0 and device_sum > master_budget + 1e-9:
+        violations.append(
+            f"GATEWAY_DEVICE_BUDGET_OVERFLOW: device budgets sum ({device_sum:.2f}) exceeds master ({master_budget:.2f})."
+        )
+
+    bind_host = str(config.get("bind_host", DEFAULT_LOOPBACK_HOST)).strip()
+    try:
+        is_loopback = ipaddress.ip_address(bind_host).is_loopback
+    except ValueError:
+        is_loopback = False
+    if not is_loopback:
+        violations.append(
+            f"GATEWAY_NON_LOOPBACK_BIND: bind_host {bind_host!r} must resolve to a loopback address."
+        )
+
+    local_fallbacks = config.get("local_fallbacks", ())
+    if isinstance(local_fallbacks, (list, tuple, set)) and len(local_fallbacks) > 0:
+        violations.append(
+            "GATEWAY_LOCAL_CLOUD_FALLBACK: local privacy alias must declare zero cloud fallbacks."
+        )
+
+    return {
+        "passed": len(violations) == 0,
+        "violations": violations,
+        "image_digest_pinned": "@sha256:" in image_ref,
+        "master_budget_usd": round(master_budget, 2),
+        "device_budgets_sum_usd": round(device_sum, 2),
+        "loopback_bound": is_loopback,
+    }
+
+
 __all__ = [
     "COLAB_EXECUTION_PRESETS",
     "DEFAULT_CONTAINER_PROFILES",
@@ -724,4 +838,5 @@ __all__ = [
     "probe_container_status",
     "probe_local_gpu",
     "route_compute",
+    "validate_gateway_privacy_posture",
 ]

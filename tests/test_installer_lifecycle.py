@@ -1467,3 +1467,133 @@ def test_okf_v02_v03_stdlib_multiline_self_verify_and_calendar_dates() -> None:
         )
         assert res_bad_date.valid is False
         assert any("YYYY-MM-DD" in err for err in res_bad_date.errors)
+
+
+def test_tx_batch_rust_and_python_parity_noop_skip_and_wal_truncate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Rust Opcode 13 and Python fallback parity, no-op mtime preservation, and WAL O(1) rollback."""
+    import time
+
+    from tqr.installer.planner import _append_agy_plugin_bundle_actions
+
+    for label, force_py in (("rust", "0"), ("python", "1")):
+        monkeypatch.setenv("TQR_FORCE_PY_KERNEL", force_py)
+        root = tmp_path / f"case_{label}"
+        cfg_dir = root / "cfg"
+        state_dir = root / "state"
+        work_dir = root / "work"
+        cfg_dir.mkdir(parents=True)
+        (cfg_dir / "config.toml").write_text('schema_version = "1.0"\n', encoding="utf-8")
+        src_copy = root / "src.txt"
+        src_copy.write_text("copied-payload\n", encoding="utf-8")
+        stale_file = work_dir / "stale.tmp"
+        work_dir.mkdir(parents=True)
+        stale_file.write_text("remove-me", encoding="utf-8")
+
+        f_main = work_dir / "sub" / "doc.md"
+        f_json = work_dir / "cfg.json"
+        f_block = work_dir / "shell.rc"
+        f_copy = work_dir / "copied.txt"
+        f_link = work_dir / "latest.md"
+
+        plan = ExecutionPlan(
+            operation="adapt",
+            slug="tqr",
+            display_name="TQR",
+            config_dir=cfg_dir,
+            state_dir=state_dir,
+        )
+        plan.add(PlanAction(kind="mkdir", target=work_dir / "empty_dir", mode=0o755, description="mkdir"))
+        plan.add(PlanAction(kind="write_file", target=f_main, content="alpha\n", mode=0o644, description="write"))
+        plan.add(PlanAction(kind="merge_json", target=f_json, content='{"ok":true}\n', mode=0o644, description="json"))
+        plan.add(
+            PlanAction(
+                kind="merge_block",
+                target=f_block,
+                content="# block\n",
+                mode=0o644,
+                description="block",
+                metadata={"slug": "tqr"},
+            )
+        )
+        plan.add(PlanAction(kind="copy_file", target=f_copy, source=src_copy, mode=0o644, description="copy"))
+        plan.add(PlanAction(kind="symlink", target=f_link, link_target="sub/doc.md", description="link"))
+        plan.add(PlanAction(kind="remove_file", target=stale_file, description="rm"))
+
+        engine = TransactionEngine(state_dir=state_dir, config_dir=cfg_dir)
+        res1 = engine.execute(plan, dry_run=False, create_generation=False)
+        assert res1.committed is True, res1.error
+        assert res1.actions_executed == 7
+        assert f_main.read_text(encoding="utf-8") == "alpha\n"
+        assert f_copy.read_text(encoding="utf-8") == "copied-payload\n"
+        assert f_link.is_symlink() and os.readlink(f_link) == "sub/doc.md"
+        assert not stale_file.exists()
+
+        wal_ok, wal_errs = verify_wal_chain(state_dir / "wal.jsonl")
+        assert wal_ok is True, f"{label} WAL invalid: {wal_errs}"
+
+        # Second identical run must skip unchanged writes and preserve exact st_mtime_ns.
+        orig_mtime_ns = f_main.stat().st_mtime_ns
+        time.sleep(0.02)
+        res2 = engine.execute(plan, dry_run=False, create_generation=False)
+        assert res2.committed is True, res2.error
+        assert f_main.stat().st_mtime_ns == orig_mtime_ns
+        wal_ok2, wal_errs2 = verify_wal_chain(state_dir / "wal.jsonl")
+        assert wal_ok2 is True, f"{label} WAL invalid after no-op run: {wal_errs2}"
+
+        # Rollback on fail_at_step must truncate wal.jsonl back to exact pre-tx byte length.
+        wal_path = state_dir / "wal.jsonl"
+        pre_wal_bytes = wal_path.stat().st_size
+        fail_plan = ExecutionPlan(
+            operation="adapt",
+            slug="tqr",
+            display_name="TQR",
+            config_dir=cfg_dir,
+            state_dir=state_dir,
+        )
+        fail_plan.add(PlanAction(kind="write_file", target=f_main, content="mutated\n", mode=0o644, description="mut"))
+        fail_plan.add(PlanAction(kind="write_file", target=work_dir / "second.md", content="x\n", mode=0o644, description="s2"))
+        res_fail = engine.execute(fail_plan, dry_run=False, fail_at_step=2, create_generation=False)
+        assert res_fail.committed is False
+        assert res_fail.rolled_back is True
+        assert f_main.read_text(encoding="utf-8") == "alpha\n"
+        assert wal_path.stat().st_size == pre_wal_bytes
+        wal_ok3, wal_errs3 = verify_wal_chain(wal_path)
+        assert wal_ok3 is True, f"{label} WAL invalid after rollback: {wal_errs3}"
+
+    # Verify agy-plugin bundle_dirs deduplication when live plugin path symlinks to staged_plugin_dir.
+    dedup_root = tmp_path / "dedup_agy"
+    host_root = dedup_root / "home"
+    data_dir = dedup_root / "data"
+    staged_dir = data_dir / "host-adapters" / "agy-plugin" / "tqr"
+    live_dir = host_root / ".gemini" / "config" / "plugins" / "tqr"
+    staged_dir.mkdir(parents=True)
+    live_dir.parent.mkdir(parents=True)
+    os.symlink(staged_dir, live_dir)
+    p_dedup = ExecutionPlan(
+        operation="adapt",
+        slug="tqr",
+        display_name="TQR",
+        config_dir=dedup_root / "cfg",
+        state_dir=dedup_root / "state",
+    )
+    _append_agy_plugin_bundle_actions(
+        p_dedup,
+        slug="tqr",
+        display_name="TQR",
+        mcp_server_name="tqr-mcp",
+        mcp_entry={"command": "tqr-mcp", "args": []},
+        hook_cmd="tqr-hook",
+        max_chars=8000,
+        resolved_host_root=host_root,
+        data_dir=data_dir,
+        skills_dir=data_dir / "skills",
+        apply_live_hosts=True,
+        skill_contents=[("demo/SKILL.md", "---\nname: demo\ndescription: Demo\n---\nBody\n")],
+        rule_contents=[],
+        agent_contents=[],
+    )
+    plugin_json_actions = [a for a in p_dedup.actions if a.target.name == "plugin.json"]
+    assert len(plugin_json_actions) == 1
+    assert plugin_json_actions[0].target == staged_dir / "plugin.json"

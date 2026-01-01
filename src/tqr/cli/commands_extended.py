@@ -9,47 +9,69 @@ shell-mode subprocess calls.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import platform
 import shutil
 import time
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from tqr import __version__
-from tqr.bridges.compute import (
-    load_container_profiles,
-    probe_compute_status,
-    probe_container_status,
-    route_compute,
-)
-from tqr.bridges.siblings import (
-    bridge_cortex_status,
-    bridge_pause_effect_extract,
-    bridge_qloom_verify,
-    bridge_quipu_attest,
-    bridge_roster_list,
-    bridge_statefuzz_verify,
-    probe_sibling_bridges,
-)
 from tqr.cli import commands_core as core
+from tqr.config import DEFAULT_MAX_HOOK_CHARS as MAX_HOOK_OUTPUT_CHARS
 from tqr.config import TqrConfig, validate_config_dir
 from tqr.config import to_jsonable as _to_jsonable
-from tqr.hooks import HOOK_V2_CAPABILITIES, LIFECYCLE_EVENTS, MAX_HOOK_OUTPUT_CHARS
-from tqr.installer.planner import estimate_agy_budgets
 from tqr.kernel import get_kernel, get_kernel_backend_name
-from tqr.palace.graph import PalaceGraph, fsrs_schedule
-from tqr.protocols.gate0 import enforce_hook_budget, scan_text
-from tqr.protocols.ofs import parse_yaml_frontmatter
-from tqr.protocols.qloom import WeaveTask, verify_weave
-from tqr.protocols.quipu import attest_payload, format_quipu_record, verify_attestation
-from tqr.protocols.toon import decode_toon, encode_toon
-from tqr.sdk.bridges import PackBridgeHub, PackGateway
-from tqr.sdk.registry import PackRegistry
-from tqr.server.storage_sqlite import ControlPlaneStorage
-from tqr.server.workbench_ui import collect_workbench_views
-from tqr.vaults.service import VaultMountService
+
+if TYPE_CHECKING:
+    from tqr.sdk.registry import PackRegistry
+
+_LAZY_MODULE_EXPORTS: dict[str, tuple[str, str]] = {
+    "load_container_profiles": ("tqr.bridges.compute", "load_container_profiles"),
+    "probe_compute_status": ("tqr.bridges.compute", "probe_compute_status"),
+    "probe_container_status": ("tqr.bridges.compute", "probe_container_status"),
+    "route_compute": ("tqr.bridges.compute", "route_compute"),
+    "bridge_cortex_status": ("tqr.bridges.siblings", "bridge_cortex_status"),
+    "bridge_pause_effect_extract": ("tqr.bridges.siblings", "bridge_pause_effect_extract"),
+    "bridge_qloom_verify": ("tqr.bridges.siblings", "bridge_qloom_verify"),
+    "bridge_quipu_attest": ("tqr.bridges.siblings", "bridge_quipu_attest"),
+    "bridge_roster_list": ("tqr.bridges.siblings", "bridge_roster_list"),
+    "bridge_statefuzz_verify": ("tqr.bridges.siblings", "bridge_statefuzz_verify"),
+    "probe_sibling_bridges": ("tqr.bridges.siblings", "probe_sibling_bridges"),
+    "HOOK_V2_CAPABILITIES": ("tqr.hooks", "HOOK_V2_CAPABILITIES"),
+    "LIFECYCLE_EVENTS": ("tqr.hooks", "LIFECYCLE_EVENTS"),
+    "estimate_agy_budgets": ("tqr.installer.planner", "estimate_agy_budgets"),
+    "PalaceGraph": ("tqr.palace.graph", "PalaceGraph"),
+    "fsrs_schedule": ("tqr.palace.graph", "fsrs_schedule"),
+    "enforce_hook_budget": ("tqr.protocols.gate0", "enforce_hook_budget"),
+    "scan_text": ("tqr.protocols.gate0", "scan_text"),
+    "parse_yaml_frontmatter": ("tqr.protocols.ofs", "parse_yaml_frontmatter"),
+    "WeaveTask": ("tqr.protocols.qloom", "WeaveTask"),
+    "verify_weave": ("tqr.protocols.qloom", "verify_weave"),
+    "attest_payload": ("tqr.protocols.quipu", "attest_payload"),
+    "format_quipu_record": ("tqr.protocols.quipu", "format_quipu_record"),
+    "verify_attestation": ("tqr.protocols.quipu", "verify_attestation"),
+    "decode_toon": ("tqr.protocols.toon", "decode_toon"),
+    "encode_toon": ("tqr.protocols.toon", "encode_toon"),
+    "PackBridgeHub": ("tqr.sdk.bridges", "PackBridgeHub"),
+    "PackGateway": ("tqr.sdk.bridges", "PackGateway"),
+    "PackRegistry": ("tqr.sdk.registry", "PackRegistry"),
+    "ControlPlaneStorage": ("tqr.server.storage_sqlite", "ControlPlaneStorage"),
+    "collect_workbench_views": ("tqr.server.workbench_ui", "collect_workbench_views"),
+    "VaultMountService": ("tqr.vaults.service", "VaultMountService"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_MODULE_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = target
+    val = getattr(importlib.import_module(mod_name), attr_name)
+    globals()[name] = val
+    return val
 
 EXTENDED_CORE_COMMANDS: tuple[str, ...] = (
     "advise",
@@ -238,6 +260,9 @@ def cmd_palace(
     stdout: TextIO,
 ) -> int:
     """Handle `palace {status, wings, tunnels, anchors, traverse, fsrs, search, wake, subset}`."""
+    from tqr.palace.graph import PalaceGraph, fsrs_schedule
+    from tqr.vaults.service import VaultMountService
+
     action = str(getattr(args, "palace_action", "") or "status")
     vault_svc = VaultMountService(config=config, registry=registry)
     graph = PalaceGraph.from_registry(registry, vault_service=vault_svc)
@@ -348,6 +373,8 @@ def cmd_vault(
     stdout: TextIO,
 ) -> int:
     """Handle `vault {status, mount, list, search}` via VaultMountService."""
+    from tqr.vaults.service import VaultMountService
+
     action = str(getattr(args, "vault_action", "") or "status")
     svc = VaultMountService(config=config, registry=registry)
 
@@ -438,6 +465,8 @@ def cmd_search(
     stdout: TextIO,
 ) -> int:
     """Handle `search` bounded read-only file and FTS5 index queries."""
+    from tqr.vaults.service import VaultMountService
+
     query = str(getattr(args, "query", "") or "").strip()
     mode = str(getattr(args, "mode", "index") or "index")
     limit = max(1, min(int(getattr(args, "limit", 10)), 50))
@@ -500,6 +529,8 @@ def cmd_agent(
     stdout: TextIO,
 ) -> int:
     """Handle `agent` discovery over pack-registered subagent personas."""
+    from tqr.sdk.bridges import PackBridgeHub
+
     hub = PackBridgeHub(registry)
     agents = [a.to_dict() for a in hub.agents()]
     target = getattr(args, "name", None)
@@ -533,6 +564,8 @@ def cmd_roster(
     stdout: TextIO,
 ) -> int:
     """Handle `roster` via optional `roster_engine` bridge or PackRegistry."""
+    from tqr.bridges.siblings import bridge_roster_list
+
     res = bridge_roster_list(registry=registry, force_fallback=bool(getattr(args, "force_fallback", False)))
     _emit(
         res,
@@ -550,6 +583,9 @@ def cmd_team_orchestration(
     stdout: TextIO,
 ) -> int:
     """Handle `team`, `teams`, `fleet`, and `convoy` generic orchestration commands."""
+    from tqr.sdk.bridges import PackBridgeHub
+    from tqr.server.storage_sqlite import ControlPlaneStorage
+
     cmd_name = str(getattr(args, "command", "team"))
     action = str(getattr(args, "action", "") or "status")
     hub = PackBridgeHub(registry)
@@ -586,6 +622,8 @@ def cmd_concurrency(
     stdout: TextIO,
 ) -> int:
     """Handle `concurrency` Bernstein write-set disjointness check."""
+    from tqr.protocols.qloom import WeaveTask, verify_weave
+
     raw_json = getattr(args, "tasks_json", None)
     tasks_data: list[dict[str, Any]]
     if isinstance(raw_json, str) and raw_json.strip():
@@ -629,6 +667,8 @@ def cmd_concurrency(
 
 
 def _extract_skill_frontmatter(raw: str) -> tuple[str, str]:
+    from tqr.protocols.ofs import parse_yaml_frontmatter
+
     fm, _ = parse_yaml_frontmatter(raw)
     name = ""
     desc = ""
@@ -765,6 +805,8 @@ def cmd_skill(
         return 0
 
     if action == "audit":
+        from tqr.installer.planner import estimate_agy_budgets
+
         staged_plugin = config.data_dir / "host-adapters" / "agy-plugin" / config.identity.slug
         budgets = estimate_agy_budgets(staged_plugin)
         oversized = [item for item in catalog if int(item["bytes"]) > 24000]
@@ -801,6 +843,8 @@ def cmd_skill_chain(
     stdout: TextIO,
 ) -> int:
     """Handle `skill-chain` discovery and keyword planning."""
+    from tqr.sdk.bridges import PackBridgeHub
+
     query = str(getattr(args, "query", "") or "").strip().lower()
     hub = PackBridgeHub(registry)
     chains = [c.to_dict() for c in hub.skill_chains()]
@@ -824,6 +868,8 @@ def cmd_workflow(
     stdout: TextIO,
 ) -> int:
     """Handle `workflow {list, inspect, validate, status, molecules}`."""
+    from tqr.sdk.bridges import PackBridgeHub
+
     action = str(getattr(args, "action", "") or "list")
     hub = PackBridgeHub(registry)
     workflows = [w.to_dict() for w in hub.workflow_formula_specs()]
@@ -849,6 +895,9 @@ def cmd_quipu(
     stdout: TextIO,
 ) -> int:
     """Handle `quipu {attest, verify, record}`."""
+    from tqr.bridges.siblings import bridge_quipu_attest
+    from tqr.protocols.quipu import attest_payload, format_quipu_record, verify_attestation
+
     action = str(getattr(args, "action", "") or "attest")
     subject = str(getattr(args, "subject", "artifact"))
     content = _read_text_arg(args, default="quipu-check")
@@ -875,6 +924,8 @@ def cmd_qloom(
     stdout: TextIO,
 ) -> int:
     """Handle `qloom {verify, waves, status}`."""
+    from tqr.bridges.siblings import bridge_qloom_verify
+
     raw_json = getattr(args, "tasks_json", None)
     tasks_data: list[dict[str, Any]]
     if isinstance(raw_json, str) and raw_json.strip():
@@ -897,6 +948,14 @@ def cmd_triad(
     stdout: TextIO,
 ) -> int:
     """Handle `triad` combined QUIPU/2.1 + QLOOM/2.0 + TOON + PackGateway codec verification."""
+    from tqr.bridges.siblings import (
+        bridge_qloom_verify,
+        bridge_quipu_attest,
+        probe_sibling_bridges,
+    )
+    from tqr.protocols.toon import decode_toon, encode_toon
+    from tqr.sdk.bridges import PackGateway
+
     text = _read_text_arg(args, default="triad-governance-check")
     att = bridge_quipu_attest("triad-check", text)
     ql = bridge_qloom_verify([{"task_id": "triad_verify", "write_set": ["receipt.json"]}])
@@ -933,6 +992,9 @@ def cmd_security_gate(
     stdout: TextIO,
 ) -> int:
     """Handle `security-gate` / `secgate` combining Gate-0 and pack security profiles."""
+    from tqr.protocols.gate0 import scan_text
+    from tqr.sdk.bridges import PackBridgeHub
+
     hub = PackBridgeHub(registry)
     profiles = [p.to_dict() for p in hub.security_profiles()]
     inline_text = getattr(args, "text", None)
@@ -962,6 +1024,9 @@ def cmd_cortex(
     stdout: TextIO,
 ) -> int:
     """Handle `cortex` orbital memory status and read-only recall."""
+    from tqr.bridges.siblings import bridge_cortex_status
+    from tqr.vaults.service import VaultMountService
+
     action = str(getattr(args, "action", "") or "status")
     status = bridge_cortex_status(root_path=config.core_dir)
     if action == "recall":
@@ -981,6 +1046,9 @@ def cmd_bridge(
     stdout: TextIO,
 ) -> int:
     """Handle `bridge` probing optional sibling engines and PackBridgeHub summary."""
+    from tqr.bridges.siblings import probe_sibling_bridges
+    from tqr.sdk.bridges import PackBridgeHub
+
     force_fb = bool(getattr(args, "force_fallback", False))
     siblings = probe_sibling_bridges(force_fallback=force_fb, registry=registry, config=_config)
     hub_summary = PackBridgeHub(registry).summary()
@@ -1007,6 +1075,8 @@ def cmd_exec_compact(
     stdout: TextIO,
 ) -> int:
     """Handle `exec-compact` bounding text strictly within <= 8,000 chars."""
+    from tqr.protocols.gate0 import enforce_hook_budget
+
     max_chars = max(64, min(int(getattr(args, "max_chars", MAX_HOOK_OUTPUT_CHARS)), MAX_HOOK_OUTPUT_CHARS))
     raw_text = _read_text_arg(args, default="")
     compacted = enforce_hook_budget(raw_text, max_chars=max_chars)
@@ -1028,6 +1098,8 @@ def cmd_pause_effect(
     stdout: TextIO,
 ) -> int:
     """Handle `pause-effect` prosodic pause-boundary extraction and compaction."""
+    from tqr.bridges.siblings import bridge_pause_effect_extract
+
     text = _read_text_arg(args, default="Verify architecture cleanly. Keep hook outputs bounded.")
     max_chars = max(64, min(int(getattr(args, "max_chars", MAX_HOOK_OUTPUT_CHARS)), MAX_HOOK_OUTPUT_CHARS))
     res = bridge_pause_effect_extract(text, max_chars=max_chars)
@@ -1047,6 +1119,8 @@ def cmd_fsm(
     stdout: TextIO,
 ) -> int:
     """Handle `fsm` finite state machine reachability verification."""
+    from tqr.bridges.siblings import bridge_statefuzz_verify
+
     states = ["init", "spec", "build", "verify", "done"]
     transitions = [["init", "spec"], ["spec", "build"], ["build", "verify"], ["verify", "done"]]
     raw_spec = getattr(args, "spec_json", None)
@@ -1074,6 +1148,9 @@ def cmd_harness(
     stdout: TextIO,
 ) -> int:
     """Handle `harness` capabilities, layers, hooks, and sibling bridge status."""
+    from tqr.bridges.siblings import probe_sibling_bridges
+    from tqr.hooks import HOOK_V2_CAPABILITIES, LIFECYCLE_EVENTS
+
     action = str(getattr(args, "action", "") or "status")
     payload = {
         "action": action,
@@ -1101,6 +1178,9 @@ def cmd_enterprise(
     stdout: TextIO,
 ) -> int:
     """Handle `enterprise {status, issues, ledger, org, councils, roles}`."""
+    from tqr.sdk.bridges import PackBridgeHub
+    from tqr.server.storage_sqlite import ControlPlaneStorage
+
     action = str(getattr(args, "action", "") or "status")
     storage = ControlPlaneStorage(config.state_dir, slug=config.identity.slug)
     hub = PackBridgeHub(registry)
@@ -1133,6 +1213,9 @@ def cmd_dashboard(
     stdout: TextIO,
 ) -> int:
     """Handle `dashboard` workbench view and durable control-plane summary."""
+    from tqr.server.storage_sqlite import ControlPlaneStorage
+    from tqr.server.workbench_ui import collect_workbench_views
+
     action = str(getattr(args, "action", "") or "status")
     views = [_to_jsonable(v) for v in collect_workbench_views(config, registry)]
     storage = ControlPlaneStorage(config.state_dir, slug=config.identity.slug)
@@ -1217,6 +1300,9 @@ def cmd_maintain(
     stdout: TextIO,
 ) -> int:
     """Handle `maintain` read-only hygiene, generation, and vault check."""
+    from tqr.server.storage_sqlite import ControlPlaneStorage
+    from tqr.vaults.service import VaultMountService
+
     storage = ControlPlaneStorage(config.state_dir, slug=config.identity.slug)
     vault_svc = VaultMountService(config=config, registry=registry)
     payload = {
@@ -1238,6 +1324,9 @@ def cmd_test(
     stdout: TextIO,
 ) -> int:
     """Handle `test` fast in-process microkernel smoke self-test."""
+    from tqr.protocols.quipu import attest_payload, verify_attestation
+    from tqr.protocols.toon import decode_toon, encode_toon
+
     kernel = get_kernel()
     att = attest_payload("self-test", "ok")
     toon_ok = decode_toon(encode_toon([{"k": "ok", "n": 1}])) == [{"k": "ok", "n": 1}]
@@ -1266,6 +1355,8 @@ def cmd_container(
     stdout: TextIO,
 ) -> int:
     """Handle `container {status, profiles}` across Docker, wslc, and rootless runtimes."""
+    from tqr.bridges.compute import load_container_profiles, probe_container_status
+
     action = str(getattr(args, "action", "") or "status").strip().lower()
     if action == "profiles":
         payload = load_container_profiles(core_dir=config.core_dir)
@@ -1297,6 +1388,8 @@ def cmd_platform_tool(
     action = str(getattr(args, "action", "") or "status").strip().lower()
 
     if cmd_name == "compute":
+        from tqr.bridges.compute import probe_compute_status, route_compute
+
         if action == "route":
             workload = str(getattr(args, "workload", "general") or "general")
             vram_gb = float(getattr(args, "vram_gb", 0.0) or 0.0)
@@ -1361,6 +1454,10 @@ def cmd_catalog(
     stdout: TextIO,
 ) -> int:
     """Handle `catalog` unified pack, battery, vault, wing, and workflow listing."""
+    from tqr.palace.graph import PalaceGraph
+    from tqr.sdk.bridges import PackBridgeHub
+    from tqr.vaults.service import VaultMountService
+
     hub = PackBridgeHub(registry)
     vault_svc = VaultMountService(config=config, registry=registry)
     graph = PalaceGraph.from_registry(registry, vault_service=vault_svc)
@@ -1390,6 +1487,9 @@ def cmd_resources(
     stdout: TextIO,
 ) -> int:
     """Handle `resources` and `mcp-resources` over pack MCP resources and mounted vaults."""
+    from tqr.sdk.bridges import PackBridgeHub
+    from tqr.vaults.service import VaultMountService
+
     hub = PackBridgeHub(registry)
     mcp_res = [r.to_dict() for r in hub.mcp_resources()]
     indexes = VaultMountService(config=config, registry=registry).list_mounted_indexes()
@@ -1427,6 +1527,8 @@ def cmd_lexicon(
         pool.update(_GENERIC_GLOSSARY["it"])
 
     if term:
+        from tqr.vaults.service import VaultMountService
+
         entry = pool.get(term)
         hits = [v for k, v in sorted(pool.items()) if term in k or term in v["summary"].lower()]
         fts_res = VaultMountService(config=config, registry=registry).search_all(term, limit=5)
@@ -1454,6 +1556,9 @@ def cmd_commands_advise(
     stdout: TextIO,
 ) -> int:
     """Handle `commands` and `advise` via register_command_advisor() and VaultMountService."""
+    from tqr.sdk.bridges import PackBridgeHub
+    from tqr.vaults.service import VaultMountService
+
     query = str(getattr(args, "query", "") or "").strip()
     hub = PackBridgeHub(registry)
     advisor_entries = [entry.to_dict() for entry in hub.command_advisor()]
@@ -1523,6 +1628,8 @@ def cmd_info_status(
     stdout: TextIO,
 ) -> int:
     """Handle `info` and `status` unified white-label microkernel inspection."""
+    from tqr.bridges.siblings import probe_sibling_bridges
+
     bridges = probe_sibling_bridges()
     payload = {
         "slug": config.identity.slug,

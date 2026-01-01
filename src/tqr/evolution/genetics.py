@@ -59,6 +59,107 @@ _CORE_CONTRACT_AST_CACHE: dict[
     tuple[tuple[str, int], ...],
     tuple[dict[str, dict[str, Any]], set[str]],
 ] = {}
+_PACK_DISK_SCAN_CACHE: dict[
+    tuple[str, int, int, int],
+    dict[str, Any],
+] = {}
+_CORE_GENOTYPE_CACHE: dict[
+    tuple[str, int, int, str, int, tuple[tuple[str, int], ...]],
+    GenotypeSnapshot,
+] = {}
+
+
+def _dir_fingerprint(root_dir: Path) -> tuple[str, int, int, int]:
+    """Compute fast (resolved_dir, max_mtime_ns, file_count, total_size) cache key."""
+    resolved = str(root_dir.resolve())
+    max_mtime_ns = 0
+    file_count = 0
+    total_size = 0
+
+    def _stat_file(path: Path) -> None:
+        nonlocal max_mtime_ns, file_count, total_size
+        try:
+            st = path.stat()
+        except OSError:
+            return
+        file_count += 1
+        total_size += st.st_size
+        if st.st_mtime_ns > max_mtime_ns:
+            max_mtime_ns = st.st_mtime_ns
+
+    _stat_file(root_dir / "pack.toml")
+    _stat_file(root_dir / "hooks.json")
+    hooks_dir = root_dir / "hooks"
+    if hooks_dir.is_dir():
+        with contextlib.suppress(OSError), os.scandir(hooks_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False):
+                    st = entry.stat(follow_symlinks=False)
+                    file_count += 1
+                    total_size += st.st_size
+                    if st.st_mtime_ns > max_mtime_ns:
+                        max_mtime_ns = st.st_mtime_ns
+
+    for meta_dir in ("genesis", "genome"):
+        sub_dir = root_dir / meta_dir
+        if sub_dir.is_dir():
+            with contextlib.suppress(OSError), os.scandir(sub_dir) as it:
+                for entry in it:
+                    if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False):
+                        st = entry.stat(follow_symlinks=False)
+                        file_count += 1
+                        total_size += st.st_size
+                        if st.st_mtime_ns > max_mtime_ns:
+                            max_mtime_ns = st.st_mtime_ns
+
+    scan_target = (root_dir / "src") if (root_dir / "src").is_dir() else root_dir
+    if scan_target.is_dir():
+        stack: list[str] = [str(scan_target)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_WALK_DIRS:
+                                stack.append(entry.path)
+                        elif name.endswith(".py") and entry.is_file(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            file_count += 1
+                            total_size += st.st_size
+                            if st.st_mtime_ns > max_mtime_ns:
+                                max_mtime_ns = st.st_mtime_ns
+            except OSError:
+                continue
+
+    return (resolved, max_mtime_ns, file_count, total_size)
+
+
+def _copy_genotype_snapshot(snap: GenotypeSnapshot) -> GenotypeSnapshot:
+    return GenotypeSnapshot(
+        component_id=snap.component_id,
+        version=snap.version,
+        tier=snap.tier,
+        private_quarantined=snap.private_quarantined,
+        pack_protocol=snap.pack_protocol,
+        core_api_range=snap.core_api_range,
+        max_hook_chars=snap.max_hook_chars,
+        dependencies=list(snap.dependencies),
+        public_functions=_copy_func_sig_map(snap.public_functions),
+        hookimpls=list(snap.hookimpls),
+        cli_commands=list(snap.cli_commands),
+        mcp_tools=list(snap.mcp_tools),
+        mcp_resources=list(snap.mcp_resources),
+        fastapi_routes=list(snap.fastapi_routes),
+        workbench_views=list(snap.workbench_views),
+        workbench_assets=list(snap.workbench_assets),
+        gate0_rules_count=snap.gate0_rules_count,
+        monitored_services=list(snap.monitored_services),
+        evolution_policies_count=snap.evolution_policies_count,
+        canalization_markers=list(snap.canalization_markers),
+        genotype_sha256=snap.genotype_sha256,
+    )
 
 
 def _copy_func_sig_map(source: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -815,38 +916,75 @@ def extract_pack_genotype(
     counters: dict[str, int] = {"gate0_rules_count": 0, "evolution_policies_count": 0}
 
     if root_dir is not None and root_dir.is_dir():
-        scan_target = (root_dir / "src") if (root_dir / "src").is_dir() else root_dir
-        _scan_python_tree(
-            scan_target,
-            public_functions=public_functions,
-            hookimpls=hookimpls,
-            cli_commands=cli_commands,
-            mcp_tools=mcp_tools,
-            mcp_resources=mcp_resources,
-            fastapi_routes=fastapi_routes,
-            workbench_views=workbench_views,
-            workbench_assets=workbench_assets,
-            monitored_services=monitored_services,
-            canalization_markers=canalization_markers,
-            counters=counters,
-        )
+        fp = _dir_fingerprint(root_dir)
+        cached_disk = _PACK_DISK_SCAN_CACHE.get(fp)
+        if cached_disk is not None:
+            public_functions = _copy_func_sig_map(cached_disk["public_functions"])
+            hookimpls = set(cached_disk["hookimpls"])
+            cli_commands = set(cached_disk["cli_commands"])
+            mcp_tools = set(cached_disk["mcp_tools"])
+            mcp_resources = set(cached_disk["mcp_resources"])
+            fastapi_routes = set(cached_disk["fastapi_routes"])
+            workbench_views = dict(cached_disk["workbench_views"])
+            workbench_assets = list(cached_disk["workbench_assets"])
+            monitored_services = set(cached_disk["monitored_services"])
+            canalization_markers = set(cached_disk["canalization_markers"])
+            counters = dict(cached_disk["counters"])
+            if cached_disk["disk_max_hook_chars"] > max_hook_chars:
+                max_hook_chars = int(cached_disk["disk_max_hook_chars"])
+        else:
+            scan_target = (root_dir / "src") if (root_dir / "src").is_dir() else root_dir
+            _scan_python_tree(
+                scan_target,
+                public_functions=public_functions,
+                hookimpls=hookimpls,
+                cli_commands=cli_commands,
+                mcp_tools=mcp_tools,
+                mcp_resources=mcp_resources,
+                fastapi_routes=fastapi_routes,
+                workbench_views=workbench_views,
+                workbench_assets=workbench_assets,
+                monitored_services=monitored_services,
+                canalization_markers=canalization_markers,
+                counters=counters,
+            )
 
-        # Inspect hook payload sizes on disk to catch silent hook budget overflows.
-        hook_candidates: list[Path] = []
-        if (root_dir / "hooks.json").is_file():
-            hook_candidates.append(root_dir / "hooks.json")
-        if (root_dir / "hooks").is_dir():
-            hook_candidates.extend(sorted((root_dir / "hooks").glob("*.json")))
-        for h_file in hook_candidates:
-            with contextlib.suppress(OSError, UnicodeDecodeError):
-                h_len = len(h_file.read_text(encoding="utf-8"))
-                if h_len > max_hook_chars:
-                    max_hook_chars = h_len
+            # Inspect hook payload sizes on disk to catch silent hook budget overflows.
+            disk_max_hook = 0
+            hook_candidates: list[Path] = []
+            if (root_dir / "hooks.json").is_file():
+                hook_candidates.append(root_dir / "hooks.json")
+            if (root_dir / "hooks").is_dir():
+                hook_candidates.extend(sorted((root_dir / "hooks").glob("*.json")))
+            for h_file in hook_candidates:
+                with contextlib.suppress(OSError, UnicodeDecodeError):
+                    h_len = len(h_file.read_text(encoding="utf-8"))
+                    if h_len > disk_max_hook:
+                        disk_max_hook = h_len
+            if disk_max_hook > max_hook_chars:
+                max_hook_chars = disk_max_hook
 
-        for meta_dir in ("genesis", "genome"):
-            sub_dir = root_dir / meta_dir
-            if sub_dir.is_dir() and any(sub_dir.glob("*.json")):
-                canalization_markers.add("genesis_schema_present")
+            for meta_dir in ("genesis", "genome"):
+                sub_dir = root_dir / meta_dir
+                if sub_dir.is_dir() and any(sub_dir.glob("*.json")):
+                    canalization_markers.add("genesis_schema_present")
+
+            if len(_PACK_DISK_SCAN_CACHE) >= 256:
+                _PACK_DISK_SCAN_CACHE.clear()
+            _PACK_DISK_SCAN_CACHE[fp] = {
+                "public_functions": _copy_func_sig_map(public_functions),
+                "hookimpls": frozenset(hookimpls),
+                "cli_commands": frozenset(cli_commands),
+                "mcp_tools": frozenset(mcp_tools),
+                "mcp_resources": frozenset(mcp_resources),
+                "fastapi_routes": frozenset(fastapi_routes),
+                "workbench_views": dict(workbench_views),
+                "workbench_assets": tuple(workbench_assets),
+                "monitored_services": frozenset(monitored_services),
+                "canalization_markers": frozenset(canalization_markers),
+                "counters": dict(counters),
+                "disk_max_hook_chars": disk_max_hook,
+            }
 
     if instance is not None:
         _inspect_plugin_instance(
@@ -946,9 +1084,6 @@ def extract_core_genotype(
 
     empty_reg = PackRegistry(config=config, verify_lock=False, include_disabled=False)
     core_views = [(v.id, v.order) for v in collect_workbench_views(config, empty_reg)]
-    core_routes = _extract_core_api_routes_stdlib()
-
-    # Extract core public API signatures across core contract modules (fast, deterministic).
     pkg_root = Path(__file__).resolve().parents[1]
     key_modules = (
         pkg_root / "config.py",
@@ -960,6 +1095,21 @@ def extract_core_genotype(
         pkg_root / "evolution" / "genetics.py",
     )
     contract_key = tuple((str(p), p.stat().st_mtime_ns) for p in key_modules if p.is_file())
+    max_mtime = max((mt for _, mt in contract_key), default=0)
+    core_cache_key = (
+        str(pkg_root),
+        max_mtime,
+        len(contract_key),
+        config.identity.pack_protocol,
+        int(config.max_hook_chars),
+        tuple(core_views),
+    )
+    cached_core_snap = _CORE_GENOTYPE_CACHE.get(core_cache_key)
+    if cached_core_snap is not None:
+        return _copy_genotype_snapshot(cached_core_snap)
+
+    core_routes = _extract_core_api_routes_stdlib()
+
     cached_contract = _CORE_CONTRACT_AST_CACHE.get(contract_key)
     if cached_contract is not None:
         cached_funcs, cached_markers = cached_contract
@@ -1004,7 +1154,7 @@ def extract_core_genotype(
         "core:sqlite-stores",
     ]
     _ = registry
-    return GenotypeSnapshot(
+    snap = GenotypeSnapshot(
         component_id="core",
         version=CORE_VERSION,
         tier="core",
@@ -1026,6 +1176,10 @@ def extract_core_genotype(
         evolution_policies_count=0,
         canalization_markers=sorted(canalization_markers),
     )
+    if len(_CORE_GENOTYPE_CACHE) >= 16:
+        _CORE_GENOTYPE_CACHE.clear()
+    _CORE_GENOTYPE_CACHE[core_cache_key] = snap
+    return _copy_genotype_snapshot(snap)
 
 
 def fisher_adaptation_probability(

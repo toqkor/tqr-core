@@ -62,12 +62,32 @@ _OP_PALACE_SUBSET = 9
 _OP_PALACE_FSRS = 10
 _OP_REDACT_PII = 11
 _OP_SYMBOL_EXTRACT = 12
+_OP_APPLY_TX_BATCH = 13
+_OP_PUBLISH_AUDIT_SCAN = 14
+_OP_GATE0_SCAN_BATCH = 15
+_OP_VERIFY_WAL_CHAIN = 16
+_OP_ASSET_SCAN = 17
+
+_TX_KIND_CODES: dict[str, int] = {
+    "mkdir": 1,
+    "write_file": 2,
+    "merge_json": 3,
+    "merge_block": 4,
+    "copy_file": 5,
+    "symlink": 6,
+    "remove_file": 7,
+}
 
 _STATUS_OK = 0
 _STATUS_DOMAIN_ERR = 1
 _STATUS_FRAMING_ERR = 2
 
 _STDIO_CACHE: dict[tuple[str, int, int], _StdioPipeRustBackend] = {}
+_RESOLVED_STDIO_KEY_CACHE: dict[
+    tuple[int, str, str, str, str], tuple[str, int, int]
+] = {}
+_ORIGINAL_IMPORT_MODULE = importlib.import_module
+_NEGATIVE_RUST_IMPORT_SYS_PATH: tuple[str, ...] | None = None
 _ACTIVE_STDIO_BACKENDS: weakref.WeakSet[_StdioPipeRustBackend] = weakref.WeakSet()
 
 
@@ -185,10 +205,10 @@ def _pack_weighted_edges(edges: Sequence[tuple[str, str, float, bool]]) -> bytes
 
 
 def _pack_f64_list(values: Sequence[float]) -> bytes:
-    parts = [struct.pack("<I", len(values))]
-    for val in values:
-        parts.append(struct.pack("<d", float(val)))
-    return b"".join(parts)
+    count = len(values)
+    if count == 0:
+        return struct.pack("<I", 0)
+    return struct.pack(f"<I{count}d", count, *values)
 
 
 def _unpack_search_hits(buf: bytes) -> list[tuple[int, int]]:
@@ -254,6 +274,356 @@ def _unpack_symbols(buf: bytes) -> list[tuple[str, str, int]]:
         (line_no,) = struct.unpack_from("<Q", buf, cursor)
         cursor += 8
         out.append((kind, name, int(line_no)))
+    return out
+
+
+def _pack_str(val: str) -> bytes:
+    raw = val.encode("utf-8")
+    return struct.pack("<I", len(raw)) + raw
+
+
+def _unpack_str(buf: bytes, cursor: int) -> tuple[str, int]:
+    if cursor + 4 > len(buf):
+        raise RuntimeError("Truncated Rust stdio string length")
+    (length,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    if cursor + length > len(buf):
+        raise RuntimeError("Truncated Rust stdio string payload")
+    return buf[cursor : cursor + length].decode("utf-8"), cursor + length
+
+
+def _pack_tx_batch_request(
+    *,
+    wal_path: str,
+    tx_id: str,
+    timestamp: str,
+    tx_begin_target: str,
+    tx_begin_details_json: str,
+    actions: Sequence[dict[str, Any]],
+) -> bytes:
+    parts: list[bytes] = [
+        _pack_str(wal_path),
+        _pack_str(tx_id),
+        _pack_str(timestamp),
+        _pack_str(tx_begin_target),
+        _pack_str(tx_begin_details_json),
+        struct.pack("<I", len(actions)),
+    ]
+    for item in actions:
+        kind = str(item["kind"])
+        code = _TX_KIND_CODES[kind]
+        parts.append(struct.pack("<B", code))
+        parts.append(_pack_str(str(item["target"])))
+        if code == 1:
+            mode_val = item.get("mode")
+            has_mode = 1 if mode_val is not None else 0
+            parts.append(struct.pack("<BI", has_mode, int(mode_val) if mode_val is not None else 0o755))
+        elif code in (2, 3, 4):
+            mode_val = int(item.get("mode", 0o644))
+            is_sec = 1 if item.get("is_secret") else 0
+            slug_val = str(item.get("slug", ""))
+            raw_content = bytes(item.get("content_bytes", b""))
+            parts.append(struct.pack("<IB", mode_val, is_sec))
+            parts.append(_pack_str(slug_val))
+            parts.append(_pack_bytes_slice(raw_content))
+        elif code == 5:
+            mode_val = int(item.get("mode", 0o644))
+            is_sec = 1 if item.get("is_secret") else 0
+            parts.append(_pack_str(str(item["source"])))
+            parts.append(struct.pack("<IB", mode_val, is_sec))
+        elif code == 6:
+            parts.append(_pack_str(str(item["link_target"])))
+    return b"".join(parts)
+
+
+def _unpack_tx_batch_response(buf: bytes) -> dict[str, Any]:
+    cursor = 0
+    if len(buf) < 8:
+        raise RuntimeError("Malformed Rust stdio tx_batch response")
+    (final_seq,) = struct.unpack_from("<Q", buf, cursor)
+    cursor += 8
+    final_hash, cursor = _unpack_str(buf, cursor)
+    if cursor + 17 > len(buf):
+        raise RuntimeError("Truncated Rust stdio tx_batch summary fields")
+    pre_wal_size, wal_existed_b, written_count, skipped_count = struct.unpack_from(
+        "<QBII", buf, cursor
+    )
+    cursor += 17
+
+    (dirs_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    created_dirs: list[str] = []
+    for _ in range(dirs_count):
+        d_str, cursor = _unpack_str(buf, cursor)
+        created_dirs.append(d_str)
+
+    (files_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    created_files_meta: list[dict[str, Any]] = []
+    for _ in range(files_count):
+        f_path, cursor = _unpack_str(buf, cursor)
+        f_mode, cursor = _unpack_str(buf, cursor)
+        f_sha, cursor = _unpack_str(buf, cursor)
+        f_size, f_sec = struct.unpack_from("<QB", buf, cursor)
+        cursor += 9
+        created_files_meta.append(
+            {
+                "path": f_path,
+                "mode": f_mode,
+                "sha256": f_sha,
+                "size_bytes": int(f_size),
+                "is_secret": bool(f_sec),
+            }
+        )
+
+    (links_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    created_symlinks_meta: list[dict[str, str]] = []
+    for _ in range(links_count):
+        l_path, cursor = _unpack_str(buf, cursor)
+        l_tgt, cursor = _unpack_str(buf, cursor)
+        created_symlinks_meta.append({"path": l_path, "target": l_tgt})
+
+    (blocks_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    shell_blocks_meta: list[dict[str, str]] = []
+    for _ in range(blocks_count):
+        b_path, cursor = _unpack_str(buf, cursor)
+        b_slug, cursor = _unpack_str(buf, cursor)
+        shell_blocks_meta.append({"path": b_path, "slug": b_slug})
+
+    return {
+        "seq": int(final_seq),
+        "wal_head_hash": final_hash,
+        "pre_wal_size": int(pre_wal_size),
+        "wal_existed": bool(wal_existed_b),
+        "written_count": int(written_count),
+        "skipped_count": int(skipped_count),
+        "created_dirs": created_dirs,
+        "created_files_meta": created_files_meta,
+        "created_symlinks_meta": created_symlinks_meta,
+        "shell_blocks_meta": shell_blocks_meta,
+    }
+
+
+def _pack_publish_audit_scan_request(
+    *,
+    root_dir: str,
+    rel_paths: Sequence[str],
+    token_digests: Sequence[tuple[str, str]],
+    path_digests: Sequence[tuple[str, str]],
+    check_markdown: bool,
+) -> bytes:
+    return (
+        _pack_str(root_dir)
+        + _pack_str_list(rel_paths)
+        + _pack_str_pairs(token_digests)
+        + _pack_str_pairs(path_digests)
+        + struct.pack("<B", 1 if check_markdown else 0)
+    )
+
+
+def _unpack_publish_audit_scan_response(buf: bytes) -> dict[str, Any]:
+    if len(buf) < 8:
+        raise RuntimeError("Malformed Rust stdio publish_audit_scan buffer")
+    scanned_count, secret_count = struct.unpack_from("<II", buf, 0)
+    cursor = 8
+
+    secret_findings: list[tuple[str, str, int | None, str]] = []
+    for _ in range(secret_count):
+        rule_id, cursor = _unpack_str(buf, cursor)
+        path, cursor = _unpack_str(buf, cursor)
+        if cursor + 5 > len(buf):
+            raise RuntimeError("Truncated Rust stdio publish_audit_scan secret finding")
+        has_line, line_no = struct.unpack_from("<BI", buf, cursor)
+        cursor += 5
+        message, cursor = _unpack_str(buf, cursor)
+        secret_findings.append((rule_id, path, int(line_no) if has_line else None, message))
+
+    if cursor + 4 > len(buf):
+        raise RuntimeError("Truncated Rust stdio publish_audit_scan privacy count")
+    (privacy_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    privacy_findings: list[tuple[str, str, str, int | None, str]] = []
+    for _ in range(privacy_count):
+        layer, cursor = _unpack_str(buf, cursor)
+        rule_id, cursor = _unpack_str(buf, cursor)
+        path, cursor = _unpack_str(buf, cursor)
+        if cursor + 5 > len(buf):
+            raise RuntimeError("Truncated Rust stdio publish_audit_scan privacy finding")
+        has_line, line_no = struct.unpack_from("<BI", buf, cursor)
+        cursor += 5
+        message, cursor = _unpack_str(buf, cursor)
+        privacy_findings.append(
+            (layer, rule_id, path, int(line_no) if has_line else None, message)
+        )
+
+    if cursor + 4 > len(buf):
+        raise RuntimeError("Truncated Rust stdio publish_audit_scan docs count")
+    (docs_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    docs_findings: list[tuple[str, str, int, str]] = []
+    for _ in range(docs_count):
+        rule_id, cursor = _unpack_str(buf, cursor)
+        path, cursor = _unpack_str(buf, cursor)
+        if cursor + 4 > len(buf):
+            raise RuntimeError("Truncated Rust stdio publish_audit_scan docs line")
+        (line_no,) = struct.unpack_from("<I", buf, cursor)
+        cursor += 4
+        message, cursor = _unpack_str(buf, cursor)
+        docs_findings.append((rule_id, path, int(line_no), message))
+
+    if cursor + 4 > len(buf):
+        raise RuntimeError("Truncated Rust stdio publish_audit_scan suspect_py count")
+    (suspect_count,) = struct.unpack_from("<I", buf, cursor)
+    cursor += 4
+    suspect_py_files: list[str] = []
+    for _ in range(suspect_count):
+        rel_p, cursor = _unpack_str(buf, cursor)
+        suspect_py_files.append(rel_p)
+
+    return {
+        "scanned_count": int(scanned_count),
+        "secret_findings": secret_findings,
+        "privacy_findings": privacy_findings,
+        "docs_findings": docs_findings,
+        "suspect_py_files": suspect_py_files,
+    }
+
+
+def _pack_gate0_scan_batch_request(
+    items: Sequence[tuple[bool, bool, str]],
+) -> bytes:
+    parts = [struct.pack("<I", len(items))]
+    for is_file_path, allow_loopback, source in items:
+        parts.append(struct.pack("<BB", 1 if is_file_path else 0, 1 if allow_loopback else 0))
+        parts.append(_pack_str(source))
+    return b"".join(parts)
+
+
+def _unpack_gate0_scan_batch_response(
+    buf: bytes,
+) -> list[tuple[bool, list[tuple[str, str, int, str]]]]:
+    if len(buf) < 4:
+        raise RuntimeError("Malformed Rust stdio gate0_scan_batch buffer")
+    (results_count,) = struct.unpack_from("<I", buf, 0)
+    cursor = 4
+    out: list[tuple[bool, list[tuple[str, str, int, str]]]] = []
+    for _ in range(results_count):
+        if cursor + 5 > len(buf):
+            raise RuntimeError("Truncated Rust stdio gate0_scan_batch item header")
+        read_ok, v_count = struct.unpack_from("<BI", buf, cursor)
+        cursor += 5
+        violations: list[tuple[str, str, int, str]] = []
+        for _ in range(v_count):
+            rule_id, cursor = _unpack_str(buf, cursor)
+            message, cursor = _unpack_str(buf, cursor)
+            if cursor + 4 > len(buf):
+                raise RuntimeError("Truncated Rust stdio gate0_scan_batch violation line")
+            (line_no,) = struct.unpack_from("<I", buf, cursor)
+            cursor += 4
+            severity, cursor = _unpack_str(buf, cursor)
+            violations.append((rule_id, message, int(line_no), severity))
+        out.append((bool(read_ok), violations))
+    return out
+
+
+def _unpack_verify_wal_chain_response(buf: bytes) -> dict[str, Any]:
+    if len(buf) < 1:
+        raise RuntimeError("Malformed Rust stdio verify_wal_chain buffer")
+    mode = buf[0]
+    cursor = 1
+    if mode == 0:
+        if cursor + 5 > len(buf):
+            raise RuntimeError("Truncated Rust stdio verify_wal_chain mode 0 header")
+        valid_b, err_count = struct.unpack_from("<BI", buf, cursor)
+        cursor += 5
+        errors: list[str] = []
+        for _ in range(err_count):
+            err_msg, cursor = _unpack_str(buf, cursor)
+            errors.append(err_msg)
+        return {"mode": 0, "valid": bool(valid_b), "errors": errors}
+    if mode == 1:
+        if cursor + 16 > len(buf):
+            raise RuntimeError("Truncated Rust stdio verify_wal_chain mode 1 header")
+        resume_offset, resume_line = struct.unpack_from("<QQ", buf, cursor)
+        cursor += 16
+        resume_prev_hash, cursor = _unpack_str(buf, cursor)
+        if cursor + 4 > len(buf):
+            raise RuntimeError("Truncated Rust stdio verify_wal_chain mode 1 error count")
+        (prior_count,) = struct.unpack_from("<I", buf, cursor)
+        cursor += 4
+        prior_errors: list[str] = []
+        for _ in range(prior_count):
+            err_msg, cursor = _unpack_str(buf, cursor)
+            prior_errors.append(err_msg)
+        return {
+            "mode": 1,
+            "resume_byte_offset": int(resume_offset),
+            "resume_line_num": int(resume_line),
+            "resume_prev_hash": resume_prev_hash,
+            "prior_errors": prior_errors,
+        }
+    raise RuntimeError(f"Unknown Rust stdio verify_wal_chain mode: {mode}")
+
+
+def _pack_asset_scan_verify_request(
+    allowed_roots: Sequence[str],
+    entries: Sequence[tuple[str, str, str]],
+) -> bytes:
+    parts = [
+        struct.pack("<B", 1),
+        _pack_str_list(allowed_roots),
+        struct.pack("<I", len(entries)),
+    ]
+    for key, path, expected_sha256 in entries:
+        parts.append(_pack_str(key))
+        parts.append(_pack_str(path))
+        parts.append(_pack_str(expected_sha256))
+    return b"".join(parts)
+
+
+def _unpack_asset_scan_verify_response(buf: bytes) -> list[tuple[int, str, int]]:
+    if len(buf) < 4:
+        raise RuntimeError("Malformed Rust stdio asset_scan verify buffer")
+    (count,) = struct.unpack_from("<I", buf, 0)
+    cursor = 4
+    out: list[tuple[int, str, int]] = []
+    for _ in range(count):
+        if cursor + 1 > len(buf):
+            raise RuntimeError("Truncated Rust stdio asset_scan verify status")
+        status = buf[cursor]
+        cursor += 1
+        actual_sha, cursor = _unpack_str(buf, cursor)
+        if cursor + 8 > len(buf):
+            raise RuntimeError("Truncated Rust stdio asset_scan verify size")
+        (size_bytes,) = struct.unpack_from("<Q", buf, cursor)
+        cursor += 8
+        out.append((int(status), actual_sha, int(size_bytes)))
+    return out
+
+
+def _pack_asset_scan_collect_request(dirs: Sequence[str]) -> bytes:
+    return struct.pack("<B", 2) + _pack_str_list(dirs)
+
+
+def _unpack_asset_scan_collect_response(buf: bytes) -> list[list[tuple[str, str]]]:
+    if len(buf) < 4:
+        raise RuntimeError("Malformed Rust stdio asset_scan collect buffer")
+    (dirs_count,) = struct.unpack_from("<I", buf, 0)
+    cursor = 4
+    out: list[list[tuple[str, str]]] = []
+    for _ in range(dirs_count):
+        if cursor + 4 > len(buf):
+            raise RuntimeError("Truncated Rust stdio asset_scan collect dir count")
+        (files_count,) = struct.unpack_from("<I", buf, cursor)
+        cursor += 4
+        entries: list[tuple[str, str]] = []
+        for _ in range(files_count):
+            abs_p, cursor = _unpack_str(buf, cursor)
+            rel_p, cursor = _unpack_str(buf, cursor)
+            entries.append((abs_p, rel_p))
+        out.append(entries)
     return out
 
 
@@ -535,6 +905,86 @@ class _StdioPipeRustBackend:
     def symbol_extract(self, data: bytes) -> list[tuple[str, str, int]]:
         return _unpack_symbols(self._request(_OP_SYMBOL_EXTRACT, bytes(data)))
 
+    def apply_tx_batch(
+        self,
+        *,
+        wal_path: str,
+        tx_id: str,
+        timestamp: str,
+        tx_begin_target: str,
+        tx_begin_details_json: str,
+        actions: Sequence[dict[str, Any]],
+    ) -> dict[str, Any]:
+        payload = _pack_tx_batch_request(
+            wal_path=wal_path,
+            tx_id=tx_id,
+            timestamp=timestamp,
+            tx_begin_target=tx_begin_target,
+            tx_begin_details_json=tx_begin_details_json,
+            actions=actions,
+        )
+        return _unpack_tx_batch_response(self._request(_OP_APPLY_TX_BATCH, payload))
+
+    def publish_audit_scan(
+        self,
+        *,
+        root_dir: str,
+        rel_paths: Sequence[str],
+        token_digests: Sequence[tuple[str, str]],
+        path_digests: Sequence[tuple[str, str]],
+        check_markdown: bool = True,
+    ) -> dict[str, Any]:
+        payload = _pack_publish_audit_scan_request(
+            root_dir=root_dir,
+            rel_paths=rel_paths,
+            token_digests=token_digests,
+            path_digests=path_digests,
+            check_markdown=check_markdown,
+        )
+        return _unpack_publish_audit_scan_response(
+            self._request(_OP_PUBLISH_AUDIT_SCAN, payload)
+        )
+
+    def gate0_scan_batch(
+        self,
+        items: Sequence[tuple[bool, bool, str]],
+    ) -> list[tuple[bool, list[tuple[str, str, int, str]]]]:
+        payload = _pack_gate0_scan_batch_request(items)
+        return _unpack_gate0_scan_batch_response(
+            self._request(_OP_GATE0_SCAN_BATCH, payload)
+        )
+
+    def verify_wal_chain(
+        self,
+        wal_path: str,
+        *,
+        genesis_hash: str,
+    ) -> dict[str, Any]:
+        payload = _pack_str(wal_path) + _pack_str(genesis_hash)
+        return _unpack_verify_wal_chain_response(
+            self._request(_OP_VERIFY_WAL_CHAIN, payload)
+        )
+
+    def batch_hash_and_collect(
+        self,
+        *,
+        submode: int,
+        allowed_roots: Sequence[str] = (),
+        entries: Sequence[tuple[str, str, str]] = (),
+        dirs: Sequence[str] = (),
+    ) -> Any:
+        if submode == 1:
+            payload = _pack_asset_scan_verify_request(allowed_roots, entries)
+            return _unpack_asset_scan_verify_response(
+                self._request(_OP_ASSET_SCAN, payload)
+            )
+        if submode == 2:
+            payload = _pack_asset_scan_collect_request(dirs)
+            return _unpack_asset_scan_collect_response(
+                self._request(_OP_ASSET_SCAN, payload)
+            )
+        raise ValueError(f"Unsupported asset_scan submode: {submode}")
+
 
 def _shutdown_stdio_backends() -> None:
     """Close all cached and active `tqr-core-rs --serve-stdio` workers at exit."""
@@ -542,6 +992,7 @@ def _shutdown_stdio_backends() -> None:
         with contextlib.suppress(OSError):
             backend.close()
     _STDIO_CACHE.clear()
+    _RESOLVED_STDIO_KEY_CACHE.clear()
     for backend in list(_ACTIVE_STDIO_BACKENDS):
         with contextlib.suppress(OSError):
             backend.close()
@@ -809,24 +1260,39 @@ _ORIGINAL_FIND_RUST_LIBRARY_PATH = find_rust_library_path
 
 
 def _try_load_stdio_backend() -> _StdioPipeRustBackend | None:
-    if find_rust_library_path is not _ORIGINAL_FIND_RUST_LIBRARY_PATH:
-        first_path = find_rust_library_path()
-    else:
-        first_path = find_rust_binary_path()
-    if first_path is None:
-        return None
-    if (
+    pid = os.getpid()
+    use_default_finders = (
         find_rust_binary_path is _ORIGINAL_FIND_RUST_BINARY_PATH
         and find_rust_library_path is _ORIGINAL_FIND_RUST_LIBRARY_PATH
-    ):
-        candidates = [
-            first_path,
-            *(p for p in _iter_rust_binary_candidates() if p != first_path),
-        ]
-    else:
-        candidates = [first_path]
+    )
+    env_key: tuple[int, str, str, str, str] | None = None
+    if use_default_finders:
+        env_key = (
+            pid,
+            os.environ.get("TQR_RUST_BIN_PATH", ""),
+            os.environ.get("TQR_RUST_LIB_PATH", ""),
+            os.environ.get("TQR_CACHE_DIR", ""),
+            os.environ.get("XDG_CACHE_HOME", ""),
+        )
+        fast_cache_key = _RESOLVED_STDIO_KEY_CACHE.get(env_key)
+        if fast_cache_key is not None:
+            cached_fast = _STDIO_CACHE.get(fast_cache_key)
+            if cached_fast is not None and not cached_fast._closed:
+                return cached_fast
+            _RESOLVED_STDIO_KEY_CACHE.pop(env_key, None)
 
-    pid = os.getpid()
+    if use_default_finders:
+        candidates = _iter_rust_binary_candidates()
+    elif find_rust_library_path is not _ORIGINAL_FIND_RUST_LIBRARY_PATH:
+        first_path = find_rust_library_path()
+        candidates = [first_path] if first_path is not None else []
+    else:
+        first_path = find_rust_binary_path()
+        candidates = [first_path] if first_path is not None else []
+
+    if not candidates:
+        return None
+
     for bin_path in candidates:
         try:
             resolved = bin_path.resolve()
@@ -837,6 +1303,8 @@ def _try_load_stdio_backend() -> _StdioPipeRustBackend | None:
         cache_key = (str(resolved), mtime_ns, pid)
         cached = _STDIO_CACHE.get(cache_key)
         if cached is not None and not cached._closed:
+            if env_key is not None:
+                _RESOLVED_STDIO_KEY_CACHE[env_key] = cache_key
             return cached
 
         try:
@@ -844,18 +1312,31 @@ def _try_load_stdio_backend() -> _StdioPipeRustBackend | None:
         except OSError:
             continue
         _STDIO_CACHE[cache_key] = backend
+        if env_key is not None:
+            _RESOLVED_STDIO_KEY_CACHE[env_key] = cache_key
         return backend
     return None
 
 
 def _try_import_rust_module() -> Any | None:
-    # 1. Check test-injected or in-process `tqr_core_rs` module hook.
-    try:
-        mod = importlib.import_module("tqr_core_rs")
-        if all(callable(getattr(mod, name, None)) for name in _REQUIRED_RUST_EXPORTS):
-            return mod
-    except ImportError:
-        pass
+    global _NEGATIVE_RUST_IMPORT_SYS_PATH
+
+    # 1. Check test-injected or in-process `tqr_core_rs` module hook via O(1) sys.modules lookup.
+    existing_mod = sys.modules.get("tqr_core_rs")
+    if existing_mod is not None:
+        if all(callable(getattr(existing_mod, name, None)) for name in _REQUIRED_RUST_EXPORTS):
+            return existing_mod
+    else:
+        path_snapshot = tuple(sys.path)
+        import_patched = importlib.import_module is not _ORIGINAL_IMPORT_MODULE
+        if import_patched or path_snapshot != _NEGATIVE_RUST_IMPORT_SYS_PATH:
+            try:
+                mod = importlib.import_module("tqr_core_rs")
+                if all(callable(getattr(mod, name, None)) for name in _REQUIRED_RUST_EXPORTS):
+                    return mod
+            except ImportError:
+                if not import_patched:
+                    _NEGATIVE_RUST_IMPORT_SYS_PATH = path_snapshot
 
     # 2. Launch or reuse persistent pure-safe `tqr-core-rs --serve-stdio` worker.
     return _try_load_stdio_backend()
@@ -888,3 +1369,132 @@ def get_kernel_backend_name(kernel: KernelBackend | None = None) -> str:
         if isinstance(val, str) and val:
             return val
     return type(active).__name__.lower()
+
+
+def try_rust_apply_tx_batch(
+    *,
+    wal_path: Path | str,
+    tx_id: str,
+    timestamp: str,
+    tx_begin_target: Path | str,
+    tx_begin_details_json: str,
+    actions: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Execute a filesystem + WAL batch via the Rust stdio worker when available, else return None."""
+    force_py = os.environ.get("TQR_FORCE_PY_KERNEL", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if force_py:
+        return None
+    native = _try_import_rust_module()
+    fn = getattr(native, "apply_tx_batch", None)
+    if not callable(fn):
+        return None
+    raw = fn(
+        wal_path=str(wal_path),
+        tx_id=tx_id,
+        timestamp=timestamp,
+        tx_begin_target=str(tx_begin_target),
+        tx_begin_details_json=tx_begin_details_json,
+        actions=actions,
+    )
+    return dict(raw) if isinstance(raw, dict) else None
+
+
+def _is_py_kernel_forced() -> bool:
+    return os.environ.get("TQR_FORCE_PY_KERNEL", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def try_rust_publish_audit_scan(
+    *,
+    root_dir: Path | str,
+    rel_paths: Sequence[str],
+    token_digests: Sequence[tuple[str, str]],
+    path_digests: Sequence[tuple[str, str]],
+    check_markdown: bool = True,
+) -> dict[str, Any] | None:
+    """Run Opcode 14 batch publish-audit scan via Rust worker when available, else return None."""
+    if _is_py_kernel_forced():
+        return None
+    native = _try_import_rust_module()
+    fn = getattr(native, "publish_audit_scan", None)
+    if not callable(fn):
+        return None
+    try:
+        raw = fn(
+            root_dir=str(root_dir),
+            rel_paths=rel_paths,
+            token_digests=token_digests,
+            path_digests=path_digests,
+            check_markdown=bool(check_markdown),
+        )
+    except (RuntimeError, OSError):
+        return None
+    return dict(raw) if isinstance(raw, dict) else None
+
+
+def try_rust_gate0_scan_batch(
+    items: Sequence[tuple[bool, bool, str]],
+) -> list[tuple[bool, list[tuple[str, str, int, str]]]] | None:
+    """Run Opcode 15 batch Gate-0 scan via Rust worker when available, else return None."""
+    if _is_py_kernel_forced():
+        return None
+    native = _try_import_rust_module()
+    fn = getattr(native, "gate0_scan_batch", None)
+    if not callable(fn):
+        return None
+    try:
+        raw = fn(items)
+    except (RuntimeError, OSError):
+        return None
+    return list(raw) if isinstance(raw, list) else None
+
+
+def try_rust_verify_wal_chain(
+    wal_path: Path | str,
+    *,
+    genesis_hash: str,
+) -> dict[str, Any] | None:
+    """Run Opcode 16 streaming WAL chain verifier via Rust worker when available, else return None."""
+    if _is_py_kernel_forced():
+        return None
+    native = _try_import_rust_module()
+    fn = getattr(native, "verify_wal_chain", None)
+    if not callable(fn):
+        return None
+    try:
+        raw = fn(str(wal_path), genesis_hash=genesis_hash)
+    except (RuntimeError, OSError):
+        return None
+    return dict(raw) if isinstance(raw, dict) else None
+
+
+def try_rust_batch_hash_and_collect(
+    *,
+    submode: int,
+    allowed_roots: Sequence[str] = (),
+    entries: Sequence[tuple[str, str, str]] = (),
+    dirs: Sequence[str] = (),
+) -> Any | None:
+    """Run Opcode 17 batch file SHA-256 verification or pack subdir collection via Rust worker."""
+    if _is_py_kernel_forced():
+        return None
+    native = _try_import_rust_module()
+    fn = getattr(native, "batch_hash_and_collect", None)
+    if not callable(fn):
+        return None
+    try:
+        return fn(
+            submode=submode,
+            allowed_roots=allowed_roots,
+            entries=entries,
+            dirs=dirs,
+        )
+    except (RuntimeError, OSError):
+        return None

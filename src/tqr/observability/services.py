@@ -248,7 +248,7 @@ class ServiceSupervisor:
         st_dir = self.config.state_dir
         current_link = st_dir / "current"
         wal_path = st_dir / "wal.jsonl"
-        gens = list_generations(st_dir)
+        gens = list_generations(st_dir, verify=False)
         errors: list[str] = []
 
         if current_link.is_symlink():

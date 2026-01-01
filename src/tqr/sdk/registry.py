@@ -629,3 +629,99 @@ class PackRegistry:
         """Invoke a named HarnessPackSpec hook across all registered plugins."""
         hook_fn: Callable[..., list[Any]] = getattr(self.pm.hook, hook_name)
         return list(hook_fn(**kwargs))
+
+
+class LazyPackRegistry(PackRegistry):
+    """PackRegistry subclass that defers entry-point and directory pack discovery until first use."""
+
+    def __init__(
+        self,
+        config: TqrConfig | None = None,
+        *,
+        verify_lock: bool = True,
+        include_disabled: bool = False,
+    ) -> None:
+        self._lazy_ready: bool = False
+        self._discovered: bool = False
+        self._defer_cli_registration: bool = True
+        self._lazy_pm: Any | None = None
+        self._lazy_pack_states: dict[str, str] = {}
+        self._lazy_load_errors: list[str] = []
+        super().__init__(
+            config=config,
+            pm=object(),
+            verify_lock=verify_lock,
+            include_disabled=include_disabled,
+        )
+        self._lazy_pm = None
+        self._lazy_ready = True
+
+    def _ensure_discovered(self) -> None:
+        if self._discovered:
+            return
+        self._discovered = True
+        self._defer_cli_registration = False
+        if self._lazy_pm is None:
+            self._lazy_pm = create_plugin_manager()
+        self._discover_entry_points()
+        self._discover_search_paths()
+
+    @property
+    def pm(self) -> Any:
+        if self._lazy_ready:
+            self._ensure_discovered()
+        if self._lazy_pm is None:
+            self._lazy_pm = create_plugin_manager()
+        return self._lazy_pm
+
+    @pm.setter
+    def pm(self, value: Any) -> None:
+        self._lazy_pm = value
+
+    @property
+    def pack_states(self) -> dict[str, str]:
+        if self._lazy_ready:
+            self._ensure_discovered()
+        return self._lazy_pack_states
+
+    @pack_states.setter
+    def pack_states(self, value: dict[str, str]) -> None:
+        self._lazy_pack_states = value
+
+    @property
+    def load_errors(self) -> list[str]:
+        if self._lazy_ready:
+            self._ensure_discovered()
+        return self._lazy_load_errors
+
+    @load_errors.setter
+    def load_errors(self, value: list[str]) -> None:
+        self._lazy_load_errors = value
+
+    def register_plugin(
+        self,
+        plugin: Any,
+        pack_info: PackInfo | None = None,
+    ) -> PackInfo:
+        self._ensure_discovered()
+        return super().register_plugin(plugin, pack_info=pack_info)
+
+    def list_packs(self) -> list[PackInfo]:
+        self._ensure_discovered()
+        return super().list_packs()
+
+    def get_pack(self, name: str) -> PackInfo | None:
+        self._ensure_discovered()
+        return super().get_pack(name)
+
+    def list_by_tier(self, tier: str) -> list[PackInfo]:
+        self._ensure_discovered()
+        return super().list_by_tier(tier)
+
+    def list_pack_states(self) -> dict[str, str]:
+        self._ensure_discovered()
+        return super().list_pack_states()
+
+    def call_hook(self, hook_name: str, **kwargs: Any) -> list[Any]:
+        self._ensure_discovered()
+        return super().call_hook(hook_name, **kwargs)

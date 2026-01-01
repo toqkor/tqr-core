@@ -740,34 +740,269 @@ def _upgrade_schema_forward_compat(schema: dict[str, Any]) -> dict[str, Any]:
     return patched
 
 
+_UPGRADED_SCHEMA_CACHE: dict[str, dict[str, Any]] = {}
+_JSONSCHEMA_VALIDATOR_CACHE: dict[tuple[str, str | None], Any] = {}
+_STDLIB_SCHEMA_REGEX_CACHE: dict[str, re.Pattern[str]] = {}
+
+_SUPPORTED_SCHEMA_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "$schema",
+        "$id",
+        "title",
+        "description",
+        "$defs",
+        "$ref",
+        "type",
+        "additionalProperties",
+        "required",
+        "properties",
+        "pattern",
+        "minLength",
+        "maxLength",
+        "enum",
+        "const",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "items",
+        "contains",
+        "minimum",
+        "maximum",
+        "default",
+        "examples",
+    }
+)
+
+
+def _schema_cache_digest(schema: dict[str, Any]) -> str:
+    raw = json.dumps(schema, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _get_upgraded_schema_cached(schema: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    digest = _schema_cache_digest(schema)
+    cached = _UPGRADED_SCHEMA_CACHE.get(digest)
+    if cached is not None:
+        return digest, cached
+    upgraded = _upgrade_schema_forward_compat(schema)
+    if len(_UPGRADED_SCHEMA_CACHE) >= 32:
+        _UPGRADED_SCHEMA_CACHE.clear()
+    _UPGRADED_SCHEMA_CACHE[digest] = upgraded
+    return digest, upgraded
+
+
+def _matches_json_type(instance: Any, expected: str) -> bool:
+    if expected == "object":
+        return isinstance(instance, dict)
+    if expected == "array":
+        return isinstance(instance, list)
+    if expected == "string":
+        return isinstance(instance, str)
+    if expected == "boolean":
+        return isinstance(instance, bool)
+    if expected == "integer":
+        return isinstance(instance, int) and not isinstance(instance, bool)
+    if expected == "number":
+        return isinstance(instance, (int, float)) and not isinstance(instance, bool)
+    if expected == "null":
+        return instance is None
+    return False
+
+
+def _stdlib_check_schema_node(
+    node: Any,
+    instance: Any,
+    defs: dict[str, Any],
+    *,
+    depth: int = 0,
+) -> tuple[bool, bool]:
+    """Pure-stdlib fast validator for Draft 2020-12 schema subset; returns (supported, valid)."""
+    if depth > 32:
+        return False, False
+    if isinstance(node, bool):
+        return True, node
+    if not isinstance(node, dict):
+        return False, False
+    if any(k not in _SUPPORTED_SCHEMA_KEYWORDS for k in node):
+        return False, False
+
+    ref = node.get("$ref")
+    if ref is not None:
+        if not isinstance(ref, str) or not ref.startswith("#/$defs/"):
+            return False, False
+        target_name = ref[len("#/$defs/") :]
+        if "/" in target_name or target_name not in defs:
+            return False, False
+        sup_ref, ok_ref = _stdlib_check_schema_node(defs[target_name], instance, defs, depth=depth + 1)
+        if not sup_ref or not ok_ref:
+            return sup_ref, False
+
+    if "const" in node:
+        const_val = node["const"]
+        if type(instance) is bool and type(const_val) is not bool:
+            return True, False
+        if type(const_val) is bool and type(instance) is not bool:
+            return True, False
+        if instance != const_val:
+            return True, False
+
+    if "enum" in node:
+        enum_vals = node["enum"]
+        if not isinstance(enum_vals, list):
+            return False, False
+        matched_enum = False
+        for ev in enum_vals:
+            if (type(instance) is bool) == (type(ev) is bool) and instance == ev:
+                matched_enum = True
+                break
+        if not matched_enum:
+            return True, False
+
+    expected_type = node.get("type")
+    if expected_type is not None:
+        if isinstance(expected_type, str):
+            if not _matches_json_type(instance, expected_type):
+                return True, False
+        elif isinstance(expected_type, list):
+            if not any(isinstance(t, str) and _matches_json_type(instance, t) for t in expected_type):
+                return True, False
+        else:
+            return False, False
+
+    if isinstance(instance, str):
+        min_len = node.get("minLength")
+        if isinstance(min_len, int) and len(instance) < min_len:
+            return True, False
+        max_len = node.get("maxLength")
+        if isinstance(max_len, int) and len(instance) > max_len:
+            return True, False
+        pat = node.get("pattern")
+        if isinstance(pat, str):
+            compiled = _STDLIB_SCHEMA_REGEX_CACHE.get(pat)
+            if compiled is None:
+                try:
+                    compiled = re.compile(pat)
+                except re.error:
+                    return False, False
+                if len(_STDLIB_SCHEMA_REGEX_CACHE) >= 256:
+                    _STDLIB_SCHEMA_REGEX_CACHE.clear()
+                _STDLIB_SCHEMA_REGEX_CACHE[pat] = compiled
+            if compiled.search(instance) is None:
+                return True, False
+
+    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
+        minimum = node.get("minimum")
+        if isinstance(minimum, (int, float)) and instance < minimum:
+            return True, False
+        maximum = node.get("maximum")
+        if isinstance(maximum, (int, float)) and instance > maximum:
+            return True, False
+
+    if isinstance(instance, list):
+        min_items = node.get("minItems")
+        if isinstance(min_items, int) and len(instance) < min_items:
+            return True, False
+        max_items = node.get("maxItems")
+        if isinstance(max_items, int) and len(instance) > max_items:
+            return True, False
+        if node.get("uniqueItems") is True:
+            seen_items: list[Any] = []
+            for elem in instance:
+                for prev in seen_items:
+                    if (type(elem) is bool) == (type(prev) is bool) and elem == prev:
+                        return True, False
+                seen_items.append(elem)
+        items_schema = node.get("items")
+        if items_schema is not None:
+            for elem in instance:
+                sup_i, ok_i = _stdlib_check_schema_node(items_schema, elem, defs, depth=depth + 1)
+                if not sup_i or not ok_i:
+                    return sup_i, False
+        contains_schema = node.get("contains")
+        if contains_schema is not None:
+            any_ok = False
+            for elem in instance:
+                sup_c, ok_c = _stdlib_check_schema_node(contains_schema, elem, defs, depth=depth + 1)
+                if not sup_c:
+                    return False, False
+                if ok_c:
+                    any_ok = True
+                    break
+            if not any_ok:
+                return True, False
+
+    if isinstance(instance, dict):
+        required = node.get("required")
+        if isinstance(required, list):
+            for req_key in required:
+                if req_key not in instance:
+                    return True, False
+        props = node.get("properties")
+        props_dict = props if isinstance(props, dict) else {}
+        add_props = node.get("additionalProperties", True)
+        for k, v in instance.items():
+            if k in props_dict:
+                sup_p, ok_p = _stdlib_check_schema_node(props_dict[k], v, defs, depth=depth + 1)
+                if not sup_p or not ok_p:
+                    return sup_p, False
+            elif add_props is False:
+                return True, False
+            elif isinstance(add_props, dict):
+                sup_a, ok_a = _stdlib_check_schema_node(add_props, v, defs, depth=depth + 1)
+                if not sup_a or not ok_a:
+                    return sup_a, False
+
+    return True, True
+
+
+def _try_stdlib_fast_validate_schema(
+    upgraded_schema: dict[str, Any],
+    document: dict[str, Any],
+    def_name: str | None = None,
+) -> tuple[bool, bool]:
+    defs_raw = upgraded_schema.get("$defs")
+    defs = defs_raw if isinstance(defs_raw, dict) else {}
+    target_node = defs[def_name] if (def_name and def_name in defs) else upgraded_schema
+    return _stdlib_check_schema_node(target_node, document, defs)
+
+
 def _validate_with_jsonschema(
     schema: dict[str, Any],
     doc_name: str,
     document: dict[str, Any],
     def_name: str | None = None,
 ) -> list[str]:
-    """Validate a single document using jsonschema Draft202012Validator."""
+    """Validate a single document using cached jsonschema Draft202012Validator."""
     import importlib
 
-    jsonschema_mod = importlib.import_module("jsonschema")
-    validator_cls: Any = jsonschema_mod.Draft202012Validator
+    schema_digest, effective_schema = _get_upgraded_schema_cached(schema)
+    cache_key = (schema_digest, def_name)
+    validator = _JSONSCHEMA_VALIDATOR_CACHE.get(cache_key)
+    if validator is None:
+        jsonschema_mod = importlib.import_module("jsonschema")
+        validator_cls: Any = jsonschema_mod.Draft202012Validator
 
-    effective_schema = _upgrade_schema_forward_compat(schema)
-    target_schema: dict[str, Any]
-    if (
-        def_name
-        and isinstance(effective_schema.get("$defs"), dict)
-        and def_name in effective_schema["$defs"]
-    ):
-        target_schema = {
-            "$schema": effective_schema.get("$schema", "https://json-schema.org/draft/2020-12/schema"),
-            "$defs": effective_schema["$defs"],
-            "$ref": f"#/$defs/{def_name}",
-        }
-    else:
-        target_schema = effective_schema
+        target_schema: dict[str, Any]
+        if (
+            def_name
+            and isinstance(effective_schema.get("$defs"), dict)
+            and def_name in effective_schema["$defs"]
+        ):
+            target_schema = {
+                "$schema": effective_schema.get(
+                    "$schema", "https://json-schema.org/draft/2020-12/schema"
+                ),
+                "$defs": effective_schema["$defs"],
+                "$ref": f"#/$defs/{def_name}",
+            }
+        else:
+            target_schema = effective_schema
 
-    validator = validator_cls(target_schema)
+        validator = validator_cls(target_schema)
+        if len(_JSONSCHEMA_VALIDATOR_CACHE) >= 64:
+            _JSONSCHEMA_VALIDATOR_CACHE.clear()
+        _JSONSCHEMA_VALIDATOR_CACHE[cache_key] = validator
+
     issues: list[str] = []
     for err in sorted(validator.iter_errors(document), key=lambda e: list(e.absolute_path)):
         loc = ".".join(str(part) for part in err.absolute_path)
@@ -844,22 +1079,41 @@ def validate_config_dir(config_dir: Path) -> list[str]:
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"Failed to parse config.schema.json: {exc}")
 
-    used_jsonschema = False
     if schema is not None:
+        effective_doc = _deep_merge(merged_config, {"framework": identity_doc.get("framework", {})})
+        _digest, upgraded_schema = _get_upgraded_schema_cached(schema)
+        s1, ok1 = _try_stdlib_fast_validate_schema(upgraded_schema, identity_doc, "IdentityDocument")
+        s2, ok2 = _try_stdlib_fast_validate_schema(upgraded_schema, merged_config, "ConfigDocument")
+        s3, ok3 = _try_stdlib_fast_validate_schema(
+            upgraded_schema, effective_doc, "EffectiveConfigDocument"
+        )
+        if s1 and ok1 and s2 and ok2 and s3 and ok3:
+            if not isinstance(schema.get("$defs"), dict):
+                errors.extend(_fallback_validate_documents(identity_doc, merged_config))
+            return errors
+
+        used_jsonschema = False
         try:
             __import__("jsonschema")
             used_jsonschema = True
         except ImportError:
             used_jsonschema = False
 
-    if used_jsonschema and schema is not None:
-        errors.extend(_validate_with_jsonschema(schema, "identity.toml", identity_doc, "IdentityDocument"))
-        errors.extend(_validate_with_jsonschema(schema, "config.toml", merged_config, "ConfigDocument"))
-        effective_doc = _deep_merge(merged_config, {"framework": identity_doc.get("framework", {})})
-        errors.extend(
-            _validate_with_jsonschema(schema, "effective-config", effective_doc, "EffectiveConfigDocument")
-        )
-        if not isinstance(schema.get("$defs"), dict):
+        if used_jsonschema:
+            errors.extend(
+                _validate_with_jsonschema(schema, "identity.toml", identity_doc, "IdentityDocument")
+            )
+            errors.extend(
+                _validate_with_jsonschema(schema, "config.toml", merged_config, "ConfigDocument")
+            )
+            errors.extend(
+                _validate_with_jsonschema(
+                    schema, "effective-config", effective_doc, "EffectiveConfigDocument"
+                )
+            )
+            if not isinstance(schema.get("$defs"), dict):
+                errors.extend(_fallback_validate_documents(identity_doc, merged_config))
+        else:
             errors.extend(_fallback_validate_documents(identity_doc, merged_config))
     else:
         errors.extend(_fallback_validate_documents(identity_doc, merged_config))

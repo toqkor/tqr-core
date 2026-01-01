@@ -24,7 +24,7 @@ TQR chooses a plain **Source Umbrella Workspace** (`~/src/<slug>/`, default `~/s
 
 Every component occupies one explicit tier with enforceable publication and storage boundaries.
 
-| Tier | Path Pattern | Scope (`v2.3.0` + `v2.4.0` Active) | Publication Policy |
+| Tier | Path Pattern | Scope (`v2.5.0` Active) | Publication Policy |
 | :--- | :--- | :--- | :--- |
 | **Tier 0: Core Engine** | `$SRC_ROOT/<slug>-core/` | Microkernel (`67` modules), pure-safe Rust (`tqr-core-rs --serve-stdio`, `0` `cdylib`/`C-ABI`/`unsafe`), `24` `@hookspec`, `76` CLI, `20` MCP, `76` OS routes, `14` views, observability & evolution | Public: `toqkor/tqr-core` (`--public`, `MIT`) |
 | **Tier 0: Genesis Kit** | `$SRC_ROOT/<slug>-genesis/` | Bare-stdlib Spec-as-Source kit (`ConformanceBench v2` `100.0%` incl. `A8`, 5 AST lockfiles) | Private: `toqkor/tqr-genesis` (`--private`, `0` drift) |
@@ -32,11 +32,11 @@ Every component occupies one explicit tier with enforceable publication and stor
 
 Starter batteries, domain packs, and machine-local runtime planes complete the five-tier model.
 
-| Tier | Path Pattern | Scope (`v2.3.0` + `v2.4.0` Active) | Publication Policy |
+| Tier | Path Pattern | Scope (`v2.5.0` Active) | Publication Policy |
 | :--- | :--- | :--- | :--- |
-| **Tier 2: Batteries** | `$SRC_ROOT/<slug>-packs/batteries/` | 12 `battery-*` modules (`9` at `v2.3.0`; `3` at `v2.4.0`: `battery-enterprise-hub`, `battery-multi-agent`, `battery-genesis-sdk`), 118 agents, zero binary fonts | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 11 public domain packs (`v2.3.0`, `artifacts`..`software_factory`, incl. `EXP-*`/`EXP-138.md` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 10 quarantined private domain packs (`v2.3.0`, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
+| **Tier 2: Batteries** | `$SRC_ROOT/<slug>-packs/batteries/` | 12 `battery-*` modules (`9` at `v2.5.0`, `1` at `v2.4.0`, `2` at `v2.3.0`), 118 agents, zero binary fonts | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
+| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 11 public domain packs (`5` at `v2.5.0`, `6` at `v2.3.0`, incl. `EXP-140.md` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
+| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 10 quarantined private domain packs (`2` at `v2.5.0`, `8` at `v2.3.0`, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
 | **Runtime & Plugins** | `~/.local/{bin,share,state}/<slug>/` | 4 shims, `installed-packs/`, sidecar `plugins/`, `skills-lock.json`, `control_plane.sqlite3`, 4 `observability/*.sqlite3`, `vaults/kaizen/` | Machine-local (never committed) |
 
 Sixteen Bernstein-disjoint delivery waves reached `v2.3.0`, followed by `v2.4.0` governance upgrades on `battery-enterprise-hub`, `battery-multi-agent`, and `battery-genesis-sdk`:

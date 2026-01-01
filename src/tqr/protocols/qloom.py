@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import hmac
 import json
 import posixpath
@@ -167,48 +168,223 @@ def topological_sort(
     return get_kernel().kahn_toposort(nodes, edges)
 
 
+def _strict_ancestors(norm_path: str) -> list[str]:
+    """Return strict directory ancestor prefixes of a non-root normalized path."""
+    if not norm_path or norm_path in (".", "/"):
+        return []
+    rooted = norm_path.startswith("/")
+    parts = [p for p in norm_path.split("/") if p]
+    if len(parts) <= 1:
+        return []
+    ancestors: list[str] = []
+    prefix = ""
+    for part in parts[:-1]:
+        prefix = f"{prefix}/{part}" if (prefix or rooted) else part
+        ancestors.append(prefix)
+    return ancestors
+
+
+@dataclass(frozen=True, slots=True)
+class _NormEntry:
+    raw: str
+    norm: str
+    is_glob: bool
+    is_root: bool
+    static_prefix: str
+
+
+@dataclass(frozen=True, slots=True)
+class _NormScopeSet:
+    entries: tuple[_NormEntry, ...]
+    exact_norms: frozenset[str]
+    has_glob_or_root: bool
+
+
+def _prepare_scope_set(raw_set: frozenset[str]) -> _NormScopeSet:
+    entries: list[_NormEntry] = []
+    exact_norms: set[str] = set()
+    has_glob_or_root = False
+    for raw in raw_set:
+        norm = _normalize_scope_path(raw)
+        if not norm:
+            continue
+        is_root = norm in (".", "/")
+        is_glob = False if is_root else _has_glob(norm)
+        static_prefix = _static_dir_prefix(norm) if is_glob else norm
+        if is_root or is_glob:
+            has_glob_or_root = True
+        else:
+            exact_norms.add(norm)
+        entries.append(
+            _NormEntry(
+                raw=raw,
+                norm=norm,
+                is_glob=is_glob,
+                is_root=is_root,
+                static_prefix=static_prefix,
+            )
+        )
+    return _NormScopeSet(
+        entries=tuple(entries),
+        exact_norms=frozenset(exact_norms),
+        has_glob_or_root=has_glob_or_root,
+    )
+
+
+def _norm_entries_overlap(a: _NormEntry, b: _NormEntry) -> bool:
+    na = a.norm
+    nb = b.norm
+    if na == nb or a.is_root or b.is_root:
+        return True
+    if na.startswith(f"{nb}/") or nb.startswith(f"{na}/"):
+        return True
+    if a.is_glob and not b.is_glob:
+        if _glob_matches_path(na, nb):
+            return True
+        pa = a.static_prefix
+        return not pa or pa == nb or pa.startswith(f"{nb}/")
+    if b.is_glob and not a.is_glob:
+        if _glob_matches_path(nb, na):
+            return True
+        pb = b.static_prefix
+        return not pb or pb == na or pb.startswith(f"{na}/")
+    if a.is_glob and b.is_glob:
+        pa = a.static_prefix
+        pb = b.static_prefix
+        if not pa or not pb or pa == pb:
+            return True
+        return pa.startswith(f"{pb}/") or pb.startswith(f"{pa}/")
+    return False
+
+
+def _overlapping_norm_entries(left: _NormScopeSet, right: _NormScopeSet) -> tuple[str, ...]:
+    if not left.entries or not right.entries:
+        return ()
+    overlaps: set[str] = set()
+    for a in left.entries:
+        for b in right.entries:
+            if _norm_entries_overlap(a, b):
+                overlaps.add(a.raw if len(a.raw) <= len(b.raw) else b.raw)
+    return tuple(sorted(overlaps))
+
+
+def _index_scope_sets(
+    scopes: Sequence[_NormScopeSet],
+) -> tuple[dict[str, list[int]], dict[str, list[int]], list[int], list[int]]:
+    exact_idx: dict[str, list[int]] = {}
+    under_idx: dict[str, list[int]] = {}
+    glob_or_root_tasks: list[int] = []
+    nonempty_tasks: list[int] = []
+    for idx, sc in enumerate(scopes):
+        if not sc.entries:
+            continue
+        nonempty_tasks.append(idx)
+        if sc.has_glob_or_root:
+            glob_or_root_tasks.append(idx)
+        for norm in sc.exact_norms:
+            exact_idx.setdefault(norm, []).append(idx)
+            for anc in _strict_ancestors(norm):
+                under_idx.setdefault(anc, []).append(idx)
+    return exact_idx, under_idx, glob_or_root_tasks, nonempty_tasks
+
+
+def _candidate_partners(
+    idx: int,
+    scope: _NormScopeSet,
+    exact_idx: dict[str, list[int]],
+    under_idx: dict[str, list[int]],
+    glob_or_root_tasks: list[int],
+    nonempty_tasks: list[int],
+) -> set[int]:
+    if not scope.entries:
+        return set()
+    if scope.has_glob_or_root:
+        return {j for j in nonempty_tasks if j > idx}
+    candidates: set[int] = {j for j in glob_or_root_tasks if j > idx}
+    for norm in scope.exact_norms:
+        for j in exact_idx.get(norm, ()):
+            if j > idx:
+                candidates.add(j)
+        for j in under_idx.get(norm, ()):
+            if j > idx:
+                candidates.add(j)
+        for anc in _strict_ancestors(norm):
+            for j in exact_idx.get(anc, ()):
+                if j > idx:
+                    candidates.add(j)
+    return candidates
+
+
 def check_bernstein_disjoint(
     tasks: Sequence[WeaveTask], *, wave_index: int = 0
 ) -> list[BernsteinConflict]:
     """Verify Bernstein conditions across concurrent tasks: W_i ∩ W_j = ∅, W_i ∩ R_j = ∅, R_i ∩ W_j = ∅."""
-    conflicts: list[BernsteinConflict] = []
     ordered = sorted(tasks, key=lambda t: t.task_id)
+    count = len(ordered)
+    if count < 2:
+        # Still validate paths on single task if any are malformed
+        for t in ordered:
+            _prepare_scope_set(t.write_set)
+            _prepare_scope_set(t.read_set)
+        return []
 
-    for i, task_a in enumerate(ordered):
-        for task_b in ordered[i + 1 :]:
-            ww = _overlapping_entries(task_a.write_set, task_b.write_set)
-            if ww:
-                conflicts.append(
-                    BernsteinConflict(
-                        wave_index=wave_index,
-                        task_a=task_a.task_id,
-                        task_b=task_b.task_id,
-                        conflict_type="write_write",
-                        overlapping_paths=ww,
+    write_scopes = [_prepare_scope_set(t.write_set) for t in ordered]
+    read_scopes = [_prepare_scope_set(t.read_set) for t in ordered]
+
+    w_exact, w_under, w_glob, w_nonempty = _index_scope_sets(write_scopes)
+    r_exact, r_under, r_glob, r_nonempty = _index_scope_sets(read_scopes)
+
+    conflicts: list[BernsteinConflict] = []
+    for i in range(count):
+        w_i = write_scopes[i]
+        r_i = read_scopes[i]
+        cand_ww = _candidate_partners(i, w_i, w_exact, w_under, w_glob, w_nonempty)
+        cand_wr = _candidate_partners(i, w_i, r_exact, r_under, r_glob, r_nonempty)
+        cand_rw = _candidate_partners(i, r_i, w_exact, w_under, w_glob, w_nonempty)
+
+        all_partners = cand_ww | cand_wr | cand_rw
+        if not all_partners:
+            continue
+
+        task_a_id = ordered[i].task_id
+        for j in sorted(all_partners):
+            task_b_id = ordered[j].task_id
+            if j in cand_ww:
+                ww = _overlapping_norm_entries(w_i, write_scopes[j])
+                if ww:
+                    conflicts.append(
+                        BernsteinConflict(
+                            wave_index=wave_index,
+                            task_a=task_a_id,
+                            task_b=task_b_id,
+                            conflict_type="write_write",
+                            overlapping_paths=ww,
+                        )
                     )
-                )
-            wr = _overlapping_entries(task_a.write_set, task_b.read_set)
-            if wr:
-                conflicts.append(
-                    BernsteinConflict(
-                        wave_index=wave_index,
-                        task_a=task_a.task_id,
-                        task_b=task_b.task_id,
-                        conflict_type="write_read",
-                        overlapping_paths=wr,
+            if j in cand_wr:
+                wr = _overlapping_norm_entries(w_i, read_scopes[j])
+                if wr:
+                    conflicts.append(
+                        BernsteinConflict(
+                            wave_index=wave_index,
+                            task_a=task_a_id,
+                            task_b=task_b_id,
+                            conflict_type="write_read",
+                            overlapping_paths=wr,
+                        )
                     )
-                )
-            rw = _overlapping_entries(task_a.read_set, task_b.write_set)
-            if rw:
-                conflicts.append(
-                    BernsteinConflict(
-                        wave_index=wave_index,
-                        task_a=task_a.task_id,
-                        task_b=task_b.task_id,
-                        conflict_type="read_write",
-                        overlapping_paths=rw,
+            if j in cand_rw:
+                rw = _overlapping_norm_entries(r_i, write_scopes[j])
+                if rw:
+                    conflicts.append(
+                        BernsteinConflict(
+                            wave_index=wave_index,
+                            task_a=task_a_id,
+                            task_b=task_b_id,
+                            conflict_type="read_write",
+                            overlapping_paths=rw,
+                        )
                     )
-                )
     return conflicts
 
 
@@ -288,7 +464,7 @@ def compute_qloom_seal(packet: Mapping[str, Any]) -> str:
     """Compute canonical SHA-256 knot seal over all non-@seal planes of a QLOOM/2.0 packet."""
     body = {k: v for k, v in packet.items() if k != "@seal"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return get_kernel().sha256_hex(canonical.encode("utf-8"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def seal_qloom_packet(packet: Mapping[str, Any]) -> dict[str, Any]:

@@ -259,6 +259,9 @@ def _kernel_backend_name() -> str:
     return get_kernel_backend_name()
 
 
+_ORIGINAL_PATH_READ_BYTES = Path.read_bytes
+
+
 def verify_skills_lock(
     data_dir: Path,
     *,
@@ -327,12 +330,21 @@ def verify_skills_lock(
     errors: list[str] = []
     verified_count = 0
 
+    ordered_plan: list[tuple[str, Any]] = []
+    rust_entries: list[tuple[str, str, str]] = []
     for rel_key in sorted(raw_skills):
         entry = raw_skills[rel_key]
         cleaned_rel = str(rel_key).strip().replace("\\", "/").lstrip("/")
         if not cleaned_rel or ".." in cleaned_rel.split("/"):
-            errors.append(f"Invalid skill relative path in skills-lock.json: {rel_key!r}")
-            tampered.append({"skill": str(rel_key), "reason": "invalid_relpath"})
+            ordered_plan.append(
+                (
+                    "invalid",
+                    (
+                        f"Invalid skill relative path in skills-lock.json: {rel_key!r}",
+                        {"skill": str(rel_key), "reason": "invalid_relpath"},
+                    ),
+                )
+            )
             continue
 
         expected_sha = ""
@@ -346,17 +358,121 @@ def verify_skills_lock(
         elif isinstance(entry, str):
             expected_sha = entry.strip().lower()
         else:
-            errors.append(f"Unsupported lock entry type for skill {rel_key!r}.")
-            tampered.append({"skill": cleaned_rel, "reason": "invalid_entry"})
+            ordered_plan.append(
+                (
+                    "invalid",
+                    (
+                        f"Unsupported lock entry type for skill {rel_key!r}.",
+                        {"skill": cleaned_rel, "reason": "invalid_entry"},
+                    ),
+                )
+            )
             continue
 
         if not expected_sha or len(expected_sha) != 64:
-            errors.append(f"Missing or malformed SHA-256 digest for skill {cleaned_rel!r}.")
-            tampered.append(
+            ordered_plan.append(
+                (
+                    "invalid",
+                    (
+                        f"Missing or malformed SHA-256 digest for skill {cleaned_rel!r}.",
+                        {
+                            "skill": cleaned_rel,
+                            "path": str(target_path),
+                            "reason": "malformed_digest",
+                        },
+                    ),
+                )
+            )
+            continue
+
+        batch_idx = len(rust_entries)
+        rust_entries.append((cleaned_rel, str(target_path), expected_sha))
+        ordered_plan.append(("check", (batch_idx, cleaned_rel, target_path, expected_sha)))
+
+    rust_batch: list[tuple[int, str, int]] | None = None
+    if rust_entries and Path.read_bytes is _ORIGINAL_PATH_READ_BYTES:
+        from tqr.kernel.rust_bridge import try_rust_batch_hash_and_collect
+
+        raw_batch = try_rust_batch_hash_and_collect(
+            submode=1,
+            allowed_roots=[str(r) for r in resolved_allowed_roots],
+            entries=rust_entries,
+        )
+        if isinstance(raw_batch, list) and len(raw_batch) == len(rust_entries):
+            rust_batch = raw_batch
+
+    for kind, item in ordered_plan:
+        if kind == "invalid":
+            err_msg, tamp_item = item
+            errors.append(err_msg)
+            tampered.append(tamp_item)
+            continue
+
+        batch_idx, cleaned_rel, target_path, expected_sha = item
+        if rust_batch is not None:
+            status, actual_sha, _size = rust_batch[batch_idx]
+            if status == 0:
+                verified_count += 1
+                continue
+            if status == 2:
+                errors.append(
+                    f"Projected skill target escapes allowed roots: {cleaned_rel} ({target_path})"
+                )
+                tampered.append(
+                    {
+                        "skill": cleaned_rel,
+                        "path": str(target_path),
+                        "reason": "outside_allowed_roots",
+                    }
+                )
+                continue
+            if status == 1:
+                resolved_target = target_path.expanduser().resolve(strict=False)
+                if not any(
+                    resolved_target.is_relative_to(allowed_root)
+                    for allowed_root in resolved_allowed_roots
+                ):
+                    errors.append(
+                        f"Projected skill target escapes allowed roots: {cleaned_rel} ({target_path})"
+                    )
+                    tampered.append(
+                        {
+                            "skill": cleaned_rel,
+                            "path": str(target_path),
+                            "reason": "outside_allowed_roots",
+                        }
+                    )
+                    continue
+                missing.append(
+                    {
+                        "skill": cleaned_rel,
+                        "path": str(target_path),
+                        "reason": "missing",
+                    }
+                )
+                errors.append(f"Projected skill missing: {cleaned_rel} ({target_path})")
+                continue
+            if status == 3:
+                tampered.append(
+                    {
+                        "skill": cleaned_rel,
+                        "path": str(target_path),
+                        "expected_sha256": expected_sha,
+                        "actual_sha256": actual_sha,
+                        "reason": "sha256_mismatch",
+                    }
+                )
+                errors.append(
+                    f"SHA-256 mismatch for projected skill {cleaned_rel}: "
+                    f"expected {expected_sha[:12]}..., got {actual_sha[:12]}..."
+                )
+                continue
+            errors.append(f"Unable to read projected skill {cleaned_rel}: I/O error")
+            missing.append(
                 {
                     "skill": cleaned_rel,
                     "path": str(target_path),
-                    "reason": "malformed_digest",
+                    "reason": "unreadable",
                 }
             )
             continue

@@ -665,50 +665,33 @@ class PalaceGraph:
                 "corpus_lending_targets": [],
             }
 
-        outgoing: dict[str, dict[str, float]] = {n: {} for n in nodes}
-        for tunnel in self._tunnels.values():
-            w = max(0.01, float(tunnel.weight))
-            outgoing[tunnel.domain_a][tunnel.domain_b] = (
-                outgoing[tunnel.domain_a].get(tunnel.domain_b, 0.0) + w
+        edges = [
+            (
+                tunnel.domain_a,
+                tunnel.domain_b,
+                max(0.01, float(tunnel.weight)),
+                bool(tunnel.bidirectional),
             )
-            if tunnel.bidirectional:
-                outgoing[tunnel.domain_b][tunnel.domain_a] = (
-                    outgoing[tunnel.domain_b].get(tunnel.domain_a, 0.0) + w
-                )
-
-        out_totals = {n: sum(neighbors.values()) for n, neighbors in outgoing.items()}
-        personalization = (
-            {n: (1.0 if n == seed else 0.0) for n in nodes}
-            if seed in nodes_set
-            else {n: 1.0 / len(nodes) for n in nodes}
+            for tunnel in self._tunnels.values()
+        ]
+        seeds = [seed] if seed in nodes_set else []
+        ppr_ranked = get_kernel().palace_ppr(
+            nodes,
+            edges,
+            seeds,
+            damping=alpha,
+            max_iter=steps,
+            tol=1e-12,
         )
-        ranks = dict(personalization)
-
-        for _ in range(steps):
-            next_ranks: dict[str, float] = {n: (1.0 - alpha) * personalization[n] for n in nodes}
-            dangling_mass = sum(ranks[n] for n in nodes if out_totals[n] <= 0.0)
-            if dangling_mass > 0.0:
-                for n in nodes:
-                    next_ranks[n] += alpha * dangling_mass * personalization[n]
-            for u in nodes:
-                total_w = out_totals[u]
-                if total_w <= 0.0:
-                    continue
-                ru = ranks[u]
-                for v, w in outgoing[u].items():
-                    next_ranks[v] += alpha * ru * (w / total_w)
-            ranks = next_ranks
-
-        ordered = sorted(nodes, key=lambda n: (-ranks[n], n))
-        bounded_k = max(1, min(int(top_k), len(ordered)))
+        bounded_k = max(1, min(int(top_k), len(ppr_ranked)))
         ranked_wings = [
             {
                 "rank": idx,
                 "wing": wid,
-                "score": round(ranks[wid], 6),
+                "score": round(float(score), 6),
                 "is_seed": wid == seed,
             }
-            for idx, wid in enumerate(ordered[:bounded_k], start=1)
+            for idx, (wid, score) in enumerate(ppr_ranked[:bounded_k], start=1)
         ]
 
         adjacent_tunnels: list[dict[str, Any]] = []
