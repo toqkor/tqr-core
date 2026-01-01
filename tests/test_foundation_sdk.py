@@ -201,7 +201,7 @@ def _write_minimal_valid_config_dir(base_dir: Path, slug: str = "tqr") -> Path:
 
 
 def test_package_lazy_exports_and_version() -> None:
-    assert tqr.__version__ == "2.3.0"
+    assert tqr.__version__ == "2.4.0"
     assert tqr.BrandProfile is BrandProfile
     assert tqr.TqrConfig is TqrConfig
     assert tqr.PackInfo is PackInfo
@@ -969,3 +969,109 @@ def test_ofs_v1_validator_and_stdlib_yaml_parser() -> None:
     assert res_bad["valid"] is False
     assert res_bad["private_quarantined"] is True
     assert any("Conflict" in err for err in res_bad["errors"])
+
+
+def test_private_quarantined_battery_lifecycle_and_profile_suppression(tmp_path: Path) -> None:
+    cfg_dir = _write_minimal_valid_config_dir(tmp_path, slug="tqr")
+    loopback = str(ipaddress.IPv4Address(0x7F000001))
+
+    # Enable battery-internal-ops in default, minimal, and work-clean profiles.
+    (cfg_dir / "conf.d" / "10-custom.toml").write_text(
+        "\n".join(
+            [
+                "[batteries]",
+                'enabled = ["battery-sdd", "battery-internal-ops"]',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    for prof_name, port in (("minimal", 8015), ("work-clean", 8016)):
+        (cfg_dir / "profiles" / f"{prof_name}.toml").write_text(
+            "\n".join(
+                [
+                    'schema_version = "1.0"',
+                    "",
+                    "[profile]",
+                    f'name = "{prof_name}"',
+                    'mode = "modular"',
+                    "preserve_legacy_ai = true",
+                    "",
+                    "[batteries]",
+                    f'preset = "{prof_name}"',
+                    'enabled = ["battery-sdd", "battery-internal-ops"]',
+                    "",
+                    "[server]",
+                    f'bind_host = "{loopback}"',
+                    f"port = {port}",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    cfg_default = load_config(config_dir=cfg_dir)
+    bat_root, _pub_root, priv_root = cfg_default.packs_search_paths
+    bat_root.mkdir(parents=True, exist_ok=True)
+    priv_root.mkdir(parents=True, exist_ok=True)
+
+    (bat_root / "battery-sdd").mkdir()
+    (bat_root / "battery-sdd" / "pack.toml").write_text(
+        'pack_protocol = "harness-pack/v1"\nname = "battery-sdd"\nversion = "1.0.0"\ntier = "battery"\n',
+        encoding="utf-8",
+    )
+
+    priv_bat_dir = priv_root / "battery-internal-ops"
+    priv_bat_dir.mkdir()
+    priv_bat_manifest = priv_bat_dir / "pack.toml"
+
+    # Setting private_quarantined = true with allow_public_release = true MUST fail for tier="battery".
+    priv_bat_manifest.write_text(
+        "\n".join(
+            [
+                'pack_protocol = "harness-pack/v1.1"',
+                'name = "battery-internal-ops"',
+                'version = "1.0.0"',
+                'tier = "battery"',
+                "private_quarantined = true",
+                "allow_public_release = true",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="allow_public_release"):
+        load_pack_manifest(priv_bat_manifest)
+
+    # Valid quarantined private battery loads cleanly when enabled under default.
+    priv_bat_manifest.write_text(
+        "\n".join(
+            [
+                'pack_protocol = "harness-pack/v1.1"',
+                'name = "battery-internal-ops"',
+                'version = "1.0.0"',
+                'tier = "battery"',
+                "private_quarantined = true",
+                "allow_public_release = false",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    loaded_info = load_pack_manifest(priv_bat_manifest)
+    assert loaded_info.tier == "battery"
+    assert loaded_info.private_quarantined is True
+    assert loaded_info.allow_public_release is False
+
+    reg_default = PackRegistry.discover(cfg_default)
+    assert reg_default.load_errors == []
+    assert "battery-internal-ops" in [p.name for p in reg_default.list_packs()]
+
+    # Quarantined battery MUST be suppressed in both minimal and work-clean even if enabled.
+    for prof_name in ("minimal", "work-clean"):
+        cfg_prof = load_config(config_dir=cfg_dir, profile=prof_name)
+        reg_prof = PackRegistry.discover(cfg_prof)
+        assert reg_prof.load_errors == []
+        prof_names = [p.name for p in reg_prof.list_packs()]
+        assert "battery-sdd" in prof_names
+        assert "battery-internal-ops" not in prof_names

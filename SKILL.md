@@ -4,7 +4,7 @@ description: Install, configure, validate, rebrand, and operate the white-label 
 license: MIT
 ---
 
-# `tqr-core` Agent Skill (`v2.2.0`)
+# `tqr-core` Agent Skill (`v2.3.0`)
 
 Use `tqr-core` to run a white-label, zero-domain AI agent microkernel across Linux, WSL2, and macOS. Core keeps domain logic out of the kernel repository, so teams attach domain commands, MCP tools, HTTP routers, and workflows exclusively through `harness-pack/v1` packs.
 
@@ -32,7 +32,7 @@ Connect MCP hosts such as Antigravity, Claude Code, Cursor, Windsurf, Codex, or 
 
 - Bootstrapping or reconfiguring a Flat-XDG workspace (`~/.config/<slug>/`, `~/.local/{share,state}/<slug>/`, `~/.cache/<slug>/`) with transactional rollback receipts.
 
-- Discovering, linking, or auditing `harness-pack/v1.1` batteries, public packs, or local private packs across all 19 `HarnessPackSpec` contracts and `PackGateway`.
+- Discovering, linking, or auditing `harness-pack/v1.1` batteries, public packs, or local private packs across all 24 `HarnessPackSpec` contracts and `PackGateway`.
 
 - Running Gate-0 text scans, enforcing the `8000`-character hook ceiling (`tqr-hook`), verifying QUIPU SHA-256 attestations, or validating QLOOM Kahn DAG and Bernstein write-set disjointness.
 

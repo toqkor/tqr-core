@@ -1,0 +1,3 @@
+# Specification: SDK Auth
+## Acceptance Criteria
+- [ ] JWT tokens

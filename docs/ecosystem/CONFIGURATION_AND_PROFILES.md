@@ -1,8 +1,6 @@
 # Configuration and Profiles Reference
 
-*Diataxis register: Reference.*
-
-This reference specifies the flat single-level XDG configuration hub (`~/.config/<slug>/`), merge precedence, TOML schemas, `packs.lock` lifecycle states (`active|suspended|ignored`), `skills-lock.json` verification, multi-profile overlays, runtime shims, and `0600` credential hygiene.
+This reference specifies the flat single-level XDG configuration hub (`~/.config/<slug>/`), merge precedence, and TOML schemas. It also defines `packs.lock` lifecycle states (`active|suspended|ignored`), `skills-lock.json` verification, multi-profile overlays, runtime shims, and `0600` credential hygiene.
 
 Scattered dotfiles and nested brand folders break automation and leak secrets across repositories. TQR therefore consolidates declarative configuration inside one `0700` hub backed by Draft 2020-12 JSON Schema (`config.schema.json`) and forward-compatible `migrate_config_schema()` upgrades.
 
@@ -14,21 +12,21 @@ TQR prohibits double-nested brand folders under `~/.config/`. One flat directory
 
 ```text
 ~/.config/<slug>/                      # Mode 0700 (default: ~/.config/tqr/)
-├── identity.toml                      # Immutable BrandProfile (slug, binaries, env prefix, protocols)
-├── config.toml                        # Declarative settings (profile, paths, batteries, server, secrets)
-├── config.schema.json                 # Strict Draft 2020-12 JSON Schema for `<slug> config validate`
-├── packs.lock                         # Deterministic lockfile pinning packs, sidecar plugins, SHA-256 & state
-├── conf.d/
-│   ├── 10-wsl2-platform.toml          # Lexical machine drop-ins merged in alphabetical order
-│   └── 20-vaults.toml                 # Optional read-only FTS5 vault mounts
-├── profiles/
-│   ├── default.toml                   # Active modular profile (recommended batteries, port 8010)
-│   ├── home-private.toml              # Personal workstation profile (all private packs + vaults, port 8010)
-│   ├── work-clean.toml                # Clean work profile (excludes tier="private", port 8010)
-│   ├── minimal.toml                   # Low-overhead modular profile (SDD + Gate-0, excludes private, port 8010)
-│   └── legacy-ai.toml                 # Non-destructive route to preserved ~/.ai (port 8001)
-└── secrets/                           # Mode 0700 directory; never committed to Git
-    └── credentials.env                # Mode 0600 key-value file referenced by relative path only
+|-- identity.toml                      # Immutable BrandProfile (slug, binaries, env prefix, protocols)
+|-- config.toml                        # Declarative settings (profile, paths, batteries, server, secrets)
+|-- config.schema.json                 # Strict Draft 2020-12 JSON Schema for `<slug> config validate`
+|-- packs.lock                         # Deterministic lockfile pinning packs, sidecar plugins, SHA-256 & state
+|-- conf.d/
+|   |-- 10-wsl2-platform.toml          # Lexical machine drop-ins merged in alphabetical order
+|   +-- 20-vaults.toml                 # Optional read-only FTS5 vault mounts
+|-- profiles/
+|   |-- default.toml                   # Active modular profile (recommended batteries, port 8010)
+|   |-- home-private.toml              # Personal workstation profile (all private packs + vaults, port 8010)
+|   |-- work-clean.toml                # Clean work profile (excludes tier="private", port 8010)
+|   |-- minimal.toml                   # Low-overhead modular profile (SDD + Gate-0, excludes private, port 8010)
+|   +-- legacy-ai.toml                 # Non-destructive route to preserved ~/.ai (port 8001)
++-- secrets/                           # Mode 0700 directory; never committed to Git
+    +-- credentials.env                # Mode 0600 key-value file referenced by relative path only
 ```
 
 Companion flat roots hold executable shims (`~/.local/bin/{tqr,tqr-mcp,tqr-hook,tqr-maintenance}`, mode `0755`), runtime data (`~/.local/share/<slug>/{installed-packs,plugins,skills,skills-lock.json,rules,workflows,host-adapters,indexes,vaults/kaizen}/`), atomic state (`~/.local/state/<slug>/{current,generations,control_plane.sqlite3,observability/{logs,audit,monitoring,evolution}.sqlite3,wal.jsonl,install-receipt.json,locks,logs}/`), and rebuildable caches (`~/.cache/<slug>/{native,...}/`). Umbrella metadata lives in [WORKSPACE.toml](../WORKSPACE.toml) with active `core`, `genesis`, and `maintenance` `v2.3.0`, `[ci]`, and `[inventory]` (`core_engines = 3`, `total_git_repos = 36`).
@@ -155,7 +153,7 @@ On disk, the installer writes expanded absolute paths so `HotStateAbsPath` rejec
 
 ### 3.3 `packs.lock` Lifecycle States, `skills-lock.json`, and `profiles/*.toml`
 
-`packs.lock` pins all attached batteries, public packs, quarantined private packs, `tqr-maintenance`, and sidecar external runtime plugins (`~/.local/share/<slug>/plugins/*/pack.toml`) with exact versions, SHA-256 digests, and per-pack runtime states (`active`, `suspended`, or `ignored`):
+`packs.lock` pins attached batteries, public packs, private packs, `tqr-maintenance`, and sidecar plugins (`~/.local/share/<slug>/plugins/*/pack.toml`). It records exact versions, SHA-256 digests, and per-pack runtime states (`active`, `suspended`, or `ignored`):
 
 ```toml
 lock_version = 1
@@ -194,7 +192,7 @@ Switch operating profiles cleanly without duplicating directories:
 
 ### 3.4 `secrets/` Hygiene (`0700` Dir, `0600` Files)
 
-Store credentials exclusively in `~/.config/<slug>/secrets/*.env` (`chmod 0700` on `secrets/`, `chmod 0600` on `.env` files). Reference files solely by relative name (`^secrets/[A-Za-z0-9._-]+\.env$`), keep raw values out of TOML and Git repos, store WSL2 files strictly on native `ext4`, and let generation manifests record only SHA-256 hashes.
+Store credentials exclusively in `~/.config/<slug>/secrets/*.env` (`chmod 0700` on `secrets/`, `chmod 0600` on `.env` files). Reference files solely by relative name (`^secrets/[A-Za-z0-9._-]+\.env$`) and keep raw values out of TOML and Git repos. Store WSL2 files strictly on native `ext4`, and record only SHA-256 hashes in generation manifests.
 
 ---
 
@@ -209,7 +207,7 @@ tqr os switch-profile minimal --dry-run
 tqr-maintenance drift --json
 ```
 
-Read [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for the complete 5-tier × 4-XDG placement matrix and external plugin lifecycle recipes.
+Read [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for the complete 5-tier x 4-XDG placement matrix and external plugin lifecycle recipes.
 
 ## When NOT to Hand-Edit Configuration Files
 

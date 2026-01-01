@@ -1,0 +1,1 @@
+client.gate0.inspect('echo safe')

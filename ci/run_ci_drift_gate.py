@@ -19,32 +19,31 @@ import argparse
 import json
 import os
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 _CI_DIR = Path(__file__).resolve().parent
 if str(_CI_DIR) not in sys.path:
     sys.path.insert(0, str(_CI_DIR))
 
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     clean_env as _shared_clean_env,
 )
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     collect_ecosystem_repos as _collect_ecosystem_repos,
 )
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     default_tqr_bin as _default_tqr_bin,
 )
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     parse_fleet_repos as _parse_fleet_repos,
 )
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     run_json_subprocess as _shared_run_json_subprocess,
 )
-from _gate_common import (
+from _gate_common import (  # noqa: E402
     umbrella_root as _default_umbrella_root,
 )
 

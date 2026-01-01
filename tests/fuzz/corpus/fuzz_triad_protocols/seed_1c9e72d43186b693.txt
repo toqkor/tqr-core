@@ -1,0 +1,1 @@
+{"feature": "spec_kit_convergence", "spec": "# Specification\n\nAcceptance Criteria: 1. Strict validation 2. Zero drift", "constitution": "# Constitution\n\nPure stdlib core only."}

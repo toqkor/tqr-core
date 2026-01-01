@@ -1,0 +1,1 @@
+{"satellite": "mempalace", "root": "/home/user/src/mempalace"}

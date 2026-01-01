@@ -1,0 +1,1 @@
+{"partitions": [{"task_id": "T1", "reads": ["a.py"], "writes": ["out1.py"]}, {"task_id": "T2", "reads": ["b.py"], "writes": ["out2.py"]}]}

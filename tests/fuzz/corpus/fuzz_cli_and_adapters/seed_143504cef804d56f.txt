@@ -1,0 +1,14 @@
+{
+  "name": "tqr",
+  "version": "2026.11.08",
+  "description": "tqr Cognitive OS & Governance Framework: Mandatory Gate 0 invariant enforcement, Cascade Rule, and clean_wing v46.0 crucible for Antigravity CLI.",
+  "author": {
+    "name": "clean_token clean_token",
+    "url": "https://github.com/clean_token"
+  },
+  "homepage": "https://github.com/clean_token/tqr",
+  "license": "MIT",
+  "rules": [
+    "./rules/tqr_mandatory.md"
+  ]
+}

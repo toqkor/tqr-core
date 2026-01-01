@@ -1,8 +1,8 @@
 {
   "allow_public_release": true,
   "allowlist_manifest": "PUBLISH_ALLOWLIST.toml",
-  "eloquence_score": 95.0,
-  "files_scanned": 142,
+  "eloquence_score": 100.0,
+  "files_scanned": 254,
   "generated_at": "2026-01-01T00:00:00Z",
   "layers": {
     "allowlist": true,
@@ -18,7 +18,7 @@
   "rostra_verdict": "PASS",
   "schema_version": "1.0",
   "tier": "public",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "zero_cyrillic": true,
   "zero_secrets": true
 }

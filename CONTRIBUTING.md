@@ -1,7 +1,5 @@
 # Contributing to `tqr-core`
 
-*Diataxis register: How-To.*
-
 Contributors keep `tqr-core` fast, strictly typed, and free of private domain logic. Read these rules before opening a pull request, because the 5-layer publication firewall blocks any commit that violates zero-domain purity.
 
 ## Scope and the Zero-Domain Boundary

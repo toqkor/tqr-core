@@ -1,0 +1,1 @@
+{"target": "claude", "workspace": "/tmp/ws2"}

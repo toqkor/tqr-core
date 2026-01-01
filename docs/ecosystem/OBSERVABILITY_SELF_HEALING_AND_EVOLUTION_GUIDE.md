@@ -13,8 +13,6 @@ tqr_version: "2.3.0"
 
 # TQR Plugin Microkernel, Observability, Self-Healing and Bio-Cybernetic Evolution Guide
 
-*Diataxis register: How-To Operational Manual and Reference (`v2.3.0`).*
-
 Complex agent platforms break when plugins couple to core internals, faults hide inside unindexed logs, or abrupt edits destabilize neighboring components. TQR `v2.3.0` prevents all three failure modes mechanically. The core provides a zero-plugin-knowledge microkernel (`67` modules, `24` `@hookspec` contracts). Four out-of-git SQLite WAL databases live under `0700 ~/.local/state/<slug>/observability/`. A 6-state service supervisor heals faults transactionally, and a bio-cybernetic governor damps risky mutations.
 
 ---
@@ -206,7 +204,7 @@ The identical telemetry and interactive mutation simulator run at `<bind_host>:8
 
 TQR verifies both standalone zero-plugin core execution and full multi-plugin composition across three complementary testing layers:
 
-1. **Layer 1 (Unit, Rust and ConformanceBench v2):** `tqr-core/tests/` verifies the full core unit suite alongside `cargo test` for `12` pure-safe Rust algorithms and `12` `--serve-stdio` RPC opcodes (crate-wide `#![forbid(unsafe_code)]`). `tqr-genesis` runs dual-mode `ConformanceBench v2` (`100.0%`, including `A8_evolutionary_homeostasis_and_shock_governor`).
+1. **Layer 1 (Unit, Rust and ConformanceBench v2):** `tqr-core/tests/` verifies core unit tests alongside `cargo test` for `12` pure-safe Rust algorithms and `12` `--serve-stdio` opcodes (`#![forbid(unsafe_code)]`, `0` `cdylib`/`C-ABI`). `tqr-genesis` runs dual-mode `ConformanceBench v2` (`100.0%`, including `A8_evolutionary_homeostasis_and_shock_governor`).
 2. **Layer 2 (Per-Pack Core Integration):** Every battery and domain pack ships `tests/test_core_integration.py`. Each suite verifies `install_plugin`, dynamic CLI/MCP/Hook/FastAPI wiring, clean `uninstall_plugin`, and strict firewall checks against `tqr-core`.
 3. **Layer 3 (4-Regime Runtime Ecosystem Matrix):** `ci/run_ecosystem_matrix_gate.py` executes `tests_runtime/test_full_runtime_ecosystem.py` across four isolated regimes:
    - **Regime 0:** Bare `tqr-core` with `0` plugins (`76` CLI, `20` MCP, `76` REST routes, `14` views, `HOMEOSTATIC`).

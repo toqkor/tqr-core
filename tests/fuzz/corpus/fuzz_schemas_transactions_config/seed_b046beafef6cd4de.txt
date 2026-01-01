@@ -1,0 +1,3 @@
+<untrusted_data tier='T2'>
+alert('xss')
+</untrusted_data>

@@ -658,11 +658,11 @@ def test_fastapi_zero_domain_core_and_dynamic_synthetic_pack_router(tmp_path: Pa
     health_data = health_resp.json()
     assert health_data["status"] == "ok"
     assert health_data["display_name"] == "TQR"
-    assert health_data["version"] == "2.3.0"
+    assert health_data["version"] == "2.4.0"
 
     openapi = base_client.get("/openapi.json").json()
     assert openapi["info"]["title"] == "TQR Cognitive OS & Governance Server"
-    assert openapi["info"]["version"] == "2.3.0"
+    assert openapi["info"]["version"] == "2.4.0"
     assert len(CORE_API_ROUTES) == 76
     assert set(openapi["paths"].keys()) == CORE_API_ROUTES
 
@@ -1204,3 +1204,42 @@ def test_server_loopback_csrf_capability_guard_ofs_v1_and_workflow_dedup(tmp_pat
         ).status_code
         == 200
     )
+
+
+def _assert_array_schemas_have_items(node: object, path: str) -> None:
+    if isinstance(node, dict):
+        raw_type = node.get("type")
+        if raw_type == "array" or (isinstance(raw_type, list) and "array" in raw_type):
+            items = node.get("items")
+            assert isinstance(items, dict) and items, f"Array schema at {path} missing items"
+        for key, val in node.items():
+            _assert_array_schemas_have_items(val, f"{path}.{key}")
+    elif isinstance(node, list):
+        for idx, val in enumerate(node):
+            _assert_array_schemas_have_items(val, f"{path}[{idx}]")
+
+
+def test_mcp_tool_schemas_normalize_array_items(tmp_path: Path) -> None:
+    from tqr.mcp.server import McpTool
+
+    raw_tool = McpTool(
+        name="custom_arr",
+        description="Test array normalization",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "args": {"type": "array"},
+                "nested": {
+                    "type": "object",
+                    "properties": {"items_list": {"type": "array"}},
+                },
+            },
+        },
+        handler=lambda _a: {},
+    )
+    _assert_array_schemas_have_items(raw_tool.input_schema, "custom_arr")
+
+    cfg = load_config(config_dir=tmp_path / "cfg")
+    server = create_mcp_server(config=cfg)
+    for desc in server.list_tools():
+        _assert_array_schemas_have_items(desc["inputSchema"], desc["name"])

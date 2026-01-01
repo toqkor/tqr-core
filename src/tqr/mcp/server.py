@@ -122,6 +122,22 @@ CORE_RESOURCE_URIS: tuple[str, ...] = (
 _SHORTLIST_DESC_MAX_CHARS: int = 120
 
 
+def _normalize_mcp_json_schema(node: Any) -> Any:
+    """Recursively ensure every JSON Schema array node declares a non-empty items mapping."""
+    if isinstance(node, dict):
+        out: dict[str, Any] = {str(k): _normalize_mcp_json_schema(v) for k, v in node.items()}
+        raw_type = out.get("type")
+        is_array = raw_type == "array" or (isinstance(raw_type, list) and "array" in raw_type)
+        if is_array and (
+            "items" not in out or not isinstance(out["items"], dict) or not out["items"]
+        ):
+            out["items"] = {"type": "string"}
+        return out
+    if isinstance(node, list):
+        return [_normalize_mcp_json_schema(item) for item in node]
+    return node
+
+
 @dataclass(slots=True)
 class McpTool:
     """Normalized MCP tool specification backed by a sync or async handler."""
@@ -131,6 +147,9 @@ class McpTool:
     input_schema: dict[str, Any]
     handler: Callable[[dict[str, Any]], Any]
     source: str = "core"
+
+    def __post_init__(self) -> None:
+        self.input_schema = _normalize_mcp_json_schema(self.input_schema)
 
     def to_descriptor(self, *, compact: bool = False) -> dict[str, Any]:
         """Return MCP `tools/list` descriptor."""
@@ -746,7 +765,10 @@ class McpServer:
                     "type": "object",
                     "properties": {
                         "nodes": {"type": "array", "items": {"type": "string"}},
-                        "edges": {"type": "array"},
+                        "edges": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "string"}},
+                        },
                         "write_sets": {"type": "object"},
                     },
                     "additionalProperties": False,

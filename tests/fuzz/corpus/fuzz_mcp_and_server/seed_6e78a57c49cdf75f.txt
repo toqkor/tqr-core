@@ -1,0 +1,1 @@
+{"satellite": "clean_wing", "root": "/home/user/src/clean_wing"}

@@ -1,7 +1,5 @@
 # Changelog
 
-*Diataxis register: Reference (Keep a Changelog 1.1.0 and Semantic Versioning 2.0.0).*
-
 This file records human-facing release milestones for `tqr-core` starting from the clean-genesis `2.0.0` baseline.
 
 Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). Machine-level audit logs stay in generation state files, because operators need scannable release summaries here rather than raw commit dumps.
@@ -10,15 +8,26 @@ Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`,
 
 * Ready for continuous `tqr-maintenance` 6-vector drift monitoring and `tqr-genesis` `ConformanceBench v2` gating.
 
+## [2.4.0] - 2026-12-27
+
+Release decoupling vendor-specific orchestration names into universal Fleet primitives while preserving 67 core modules and 76 root CLI commands.
+
+### Changed
+
+* **Vendor-Neutral Fleet CLI (`tqr.cli.main`, `tqr.cli.commands_extended`):** Standardized orchestration root commands on `fleet` and `convoy`.
+* **Disjoint Fleet Payload (`cmd_team_orchestration`):** Updated `orchestration_mode` to `bernstein-disjoint-fleet` and added `workflows_count` and `skill_chains_count` fields.
+* **CLI Reference & Tests (`docs/CLI_MCP_AND_OS_API_REFERENCE.md`, `tests/`):** Updated command documentation and version/CLI assertions to `2.4.0`, `fleet`, and `convoy`.
+
 ## [2.3.0] - 2026-12-26
 
-Release delivering `QI-1..QI-4` and `PM-2/PM-4` core microkernel upgrades: 4 bounded MCP core search tools (`13 -> 17`), `four_stage_search` and stdlib archive/SQLite `rga` fallback, `FederatedPalaceSearch` (`rrf_score` + `wake_l0_l1`), 4 new `#![forbid(unsafe_code)]` Rust dual-kernel primitives (`12` Rust exports, `14` C-ABI FFI exports) with bit-identical Python fallbacks, `QuotaGovernor` / `DriveDowngradeGuard` / `COLAB_EXECUTION_PRESETS` + `skills/compute-orchestrator/SKILL.md`, `TqrClient` pack facades, and interactive Kanban/table/action-form rendering in the Zero-CDN Web OS shell.
+Release delivering `QI-1..QI-4`, `PM-2/PM-4`, and `v2.3.0` core microkernel upgrades: `24` `@hookspec` contracts, `20` immutable core MCP tools + `13` `tqr://` resources, `76` CLI commands, `76` core FastAPI routes (`14` Web OS views), pure-safe `#![forbid(unsafe_code)]` Rust `rlib` + persistent `tqr-core-rs --serve-stdio` co-process binary (`12` primitives, `0` `unsafe`, `0` FFI) with bit-identical Python fallbacks, `four_stage_search` and stdlib archive/SQLite `rga` fallback, `FederatedPalaceSearch` (`rrf_score` + `wake_l0_l1`), `tqr.plugins.manager` + external `catalog.toml`, 4 out-of-git SQLite WAL observability & evolution DBs (`logs`, `audit`, `monitoring`, `evolution`), `QuotaGovernor` / `DriveDowngradeGuard` / `COLAB_EXECUTION_PRESETS` + `skills/compute-orchestrator/SKILL.md`, `TqrClient` pack facades, and interactive Kanban/table/action-form rendering in the Zero-CDN Web OS shell.
 
 ### Added
 
-* **Bounded Core Search MCP Tools (`tqr.mcp.server`):** Added `vault_search`, `palace_search`, `rg_search`, and `rga_search` (`CORE_TOOL_NAMES` `13 -> 17`), exposed skill/search tools in `TRIAD_PROFILE_CORE_TOOLS` and `SHORTLIST_TOOL_NAMES`, and updated `tests/test_mcp_resources_and_profiles.py`.
+* **Bounded Core Search MCP Tools (`tqr.mcp.server`):** Added `vault_search`, `palace_search`, `rg_search`, and `rga_search`, plus `obs_monitor` and `evo_governor` (`20` `CORE_TOOL_NAMES` total), exposed skill/search tools in `TRIAD_PROFILE_CORE_TOOLS` and `SHORTLIST_TOOL_NAMES`, and updated `tests/test_mcp_resources_and_profiles.py`.
 * **4-Stage Search & Archive/SQLite Fallback (`tqr.kernel.fast_search`):** Added `four_stage_search()` (`exist -> count -> files -> search` with short-circuiting and path-jail) and upgraded `bounded_rga_search()` with `~/.local/bin/rga` discovery, `rga --json` adapters, and pure-stdlib `zipfile` / read-only `sqlite3` fallback extraction.
-* **Federated Palace Search & Rust Dual-Kernel Expansion (`tqr.palace.graph`, `rust/tqr_core_rs`, `tqr.kernel`):** Added `FederatedPalaceSearch` (`federated_search` over up to 6 RO FTS5 corpora via `VaultMountService` + `rrf_score`, plus `wake_l0_l1`) and 4 new Rust primitives + C-ABI exports (`palace_subset`, `palace_fsrs`, `redact_pii`, `symbol_extract`) with exact Python counterparts.
+* **Federated Palace Search & Pure-Safe Rust Stdio Co-Process (`tqr.palace.graph`, `rust/tqr_core_rs`, `tqr.kernel`):** Added `FederatedPalaceSearch` (`federated_search` over up to 6 RO FTS5 corpora via `VaultMountService` + `rrf_score`, plus `wake_l0_l1`) and 4 new Rust primitives (`palace_subset`, `palace_fsrs`, `redact_pii`, `symbol_extract`, `12` primitives total) executed over `tqr-core-rs --serve-stdio` (`0` FFI) with exact Python counterparts.
+* **Observability, Evolution, Plugins & `24`-Hookspec SDK (`tqr.observability`, `tqr.evolution`, `tqr.plugins.manager`, `tqr.sdk`):** Added `24` `@hookspec` contracts, external `catalog.toml` + `tqr.plugins.manager` (`76` CLI commands, `76` FastAPI routes, `14` Web OS views), and 4 out-of-git SQLite WAL databases (`logs`, `audit`, `monitoring`, `evolution`).
 * **Compute Quota & Drive Guards (`tqr.bridges.compute`, `skills/compute-orchestrator/SKILL.md`):** Added `QuotaGovernor`, `DriveDowngradeGuard`, `COLAB_EXECUTION_PRESETS`, `build_colab_runner_plan()`, and `skills/compute-orchestrator/SKILL.md`.
 * **Dynamic Client Facades & Interactive Web OS Shell (`tqr.sdk.client`, `tqr.server.workbench_ui`):** Added `TqrClient.call_pack_tool()` and dynamic `.sdd`, `.security`, `.workflows`, `.teams`, `.factory`, `.enterprise` facades, plus interactive Kanban lane boards, filterable tables, and inline `POST` action forms in `workbench_ui.py`.
 

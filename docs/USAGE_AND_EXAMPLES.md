@@ -1,7 +1,5 @@
 # Usage and Runnable Examples Cookbook (`v2.3.0`)
 
-*Diataxis register: How-To and Cookbook.*
-
 This cookbook collects copy-pasteable Python, CLI, MCP, hook v2, Vault/Palace, FastAPI, and publication-audit recipes for `tqr-core v2.3.0`. Every runnable script inside [the examples folder](../examples/) isolates all files in `tempfile.TemporaryDirectory()`, leaving your home directory untouched.
 
 ## 1. Running the Included Zero-Mutation Python Scripts

@@ -71,8 +71,8 @@ EXTENDED_CORE_COMMANDS: tuple[str, ...] = (
     "enterprise",
     "exec-compact",
     "fsm",
-    "gastown",
-    "gt",
+    "fleet",
+    "convoy",
     "harness",
     "info",
     "init",
@@ -489,7 +489,7 @@ def cmd_search(
 
 
 # ---------------------------------------------------------------------------
-# Agents, Roster, Teams, Gastown & Concurrency
+# Agents, Roster, Teams, Fleet & Concurrency
 # ---------------------------------------------------------------------------
 
 
@@ -549,7 +549,7 @@ def cmd_team_orchestration(
     registry: PackRegistry,
     stdout: TextIO,
 ) -> int:
-    """Handle `team`, `teams`, `gastown`, and `gt` generic orchestration commands."""
+    """Handle `team`, `teams`, `fleet`, and `convoy` generic orchestration commands."""
     cmd_name = str(getattr(args, "command", "team"))
     action = str(getattr(args, "action", "") or "status")
     hub = PackBridgeHub(registry)
@@ -560,9 +560,11 @@ def cmd_team_orchestration(
     payload: dict[str, Any] = {
         "command": cmd_name,
         "action": action,
-        "orchestration_mode": "bernstein-disjoint",
+        "orchestration_mode": "bernstein-disjoint-fleet",
         "agents_count": len(agents),
         "org_topologies_count": len(orgs),
+        "workflows_count": len(hub.workflow_formula_specs()),
+        "skill_chains_count": len(hub.skill_chains()),
         "work_orders_count": len(storage.list_work_orders()),
         "andon_active_count": len(storage.list_andon_holds(status="active")),
         "agents": agents if action in {"audit-agents", "teammate", "list"} else [],
@@ -1640,8 +1642,8 @@ def register_extended_commands(subparsers: Any) -> tuple[str, ...]:
     p_roster.add_argument("--json", action="store_true")
     p_roster.set_defaults(_handler=cmd_roster)
 
-    # 6-9. team, teams, gastown, gt
-    for team_cmd in ("team", "teams", "gastown", "gt"):
+    # 6-9. team, teams, fleet, convoy
+    for team_cmd in ("team", "teams", "fleet", "convoy"):
         p_tm = subparsers.add_parser(team_cmd, help=f"Multi-agent orchestration ({team_cmd}).")
         p_tm.add_argument("action", nargs="?", default="status")
         p_tm.add_argument("--json", action="store_true")

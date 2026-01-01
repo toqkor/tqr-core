@@ -1,7 +1,7 @@
 ---
 type: How-To
 title: "TQR Multi-Machine Profiles, Private PackGateway & Compute/Container Guide"
-description: "Operational guide for TQR v2.3.0 covering home vs work multi-machine profiles, opaque PackGateway context codecs, standalone ext4 FTS5 vault mounts, CPU/GPU/Ollama/Colab compute routing, Docker/WSL2 containers, and zero-coupling OSS runtime plugins."
+description: "Guide for TQR multi-machine profiles, PackGateway codecs, ext4 FTS5 vaults, compute routing, containers, and OSS plugins."
 tags: [tqr, profiles, gateway, compute, containers, plugins, v2.3.0]
 status: draft
 generated: { by: "agent:docs-reporter", at: "2026-12-25T22:55:00Z" }
@@ -13,21 +13,19 @@ tqr_version: "2.3.0"
 
 # Multi-Machine Profiles, Private PackGateway & Compute/Container Guide
 
-*Diataxis register: How-To Operational Manual and Reference (`v2.3.0`).*
-
-Running an AI agent harness across a personal workstation, a corporate work laptop, and cloud compute nodes fails when private domain packs, local cold archives, or GPU-heavy workloads leak across machine boundaries. TQR `v2.3.0` solves this with named multi-machine profiles (`home-private` vs `work-clean`), an opaque `PackGateway` (`register_context_codecs`), standalone `ext4` FTS5 vault mounts (`mode=ro&immutable=1`), hardware-aware compute routing, and containerized execution profiles.
+Running an AI agent harness across a workstation, work laptop, and cloud compute nodes fails when private packs, cold archives, or GPU workloads leak across boundaries. TQR `v2.3.0` solves this with named profiles (`home-private` vs `work-clean`), an opaque `PackGateway`, standalone `ext4` FTS5 vault mounts (`mode=ro&immutable=1`), compute routing, and container profiles.
 
 ---
 
 ## 1. Multi-Machine Profiles (`home-private` vs `work-clean`)
 
-TQR `v2.3.0` expands `~/.config/<slug>/profiles/` to five declarative profiles so the same 26 public repositories deploy cleanly on both personal and work machines without cross-contamination:
+TQR `v2.3.0` expands `~/.config/<slug>/profiles/` to five declarative profiles. The same 26 public repositories deploy cleanly on both personal and work machines without cross-contamination:
 
 | Profile | Mode | Private Tier Loaded? | Gateway Codecs | Primary Use Case |
 | :--- | :--- | :---: | :---: | :--- |
 | **`default`** | `modular` | Yes (if present locally) | Dynamic via `PackGateway` | Standard local workstation with all attached packs |
-| **`home-private`** | `modular` | Yes (all local private packs) | Full private codecs enabled | Personal workstation with local private domains and cold vaults |
-| **`work-clean`** | `modular` | **No** (`tier="private"` excluded) | Public/core codecs only | Work or shared machine; zero private packs, zero private skills/rules |
+| **`home-private`** | `modular` | Yes (all local private packs) | Full private codecs | Personal workstation with local private domains and cold vaults |
+| **`work-clean`** | `modular` | **No** (`tier="private"` excluded) | Public/core codecs only | Work or shared machine; zero private packs or private rules |
 | **`minimal`** | `modular` | **No** (`tier="private"` excluded) | Core only | Lightweight CI runners and constrained environments |
 | **`legacy-ai`** | `legacy-ai` | Legacy bridge (`mode=ro`) | N/A (`<bind_host>:8001`) | Side-by-side read-only access to preserved legacy `~/.ai` |
 
@@ -51,7 +49,7 @@ tqr config validate --json
 
 ## 2. Opaque `PackGateway` & `register_context_codecs` (Part of the 24 `@hookspec` Bus)
 
-Public repositories (`tqr-core`, `tqr-genesis`, `tqr-maintenance`, `batteries/*`, `public/*`) must never import, name, or hardcode private domain codecs or plugin names. Within the `24` `@hookspec` microkernel bus, TQR `v2.3.0` provides `register_context_codecs` paired with an opaque `PackGateway` (`tqr.sdk`), alongside `register_workbench_assets`, `register_audit_extensions`, `register_plugin_lifecycle`, `register_monitored_services`, and `register_evolution_policies`:
+Public repositories (`tqr-core`, `tqr-genesis`, `tqr-maintenance`, `batteries/*`, `public/*`) never import, name, or hardcode private domain codecs or plugin names. Within the `24` `@hookspec` microkernel bus, TQR provides `register_context_codecs` paired with an opaque `PackGateway` (`tqr.sdk`). That bus also carries `register_workbench_assets`, `register_audit_extensions`, `register_plugin_lifecycle`, `register_monitored_services`, and `register_evolution_policies`:
 
 ```mermaid
 flowchart LR
@@ -60,18 +58,18 @@ flowchart LR
   Private -->|"Registers ContextCodecSpec"| Core
 ```
 
-* **Zero Public Coupling:** `tqr-core` discovers codecs dynamically at runtime from `active` packs in `packs.lock`. When running under `work-clean` or `minimal`, private packs are skipped cleanly with zero import errors.
-* **Protocol Parity:** Core ships full `QUIPU/2.1` (`QLAW_01..12` and OpenAPI 3.1 / JSON Schema 2020-12 projection), `QLOOM/2.0` (6-plane sealing + `L4..L0` progressive projections), `TOON` (`encode_toon`/`decode_toon`), and `OKF` (`AIX-F` trust hashing).
+* **Zero Public Coupling:** `tqr-core` discovers codecs dynamically at runtime from `active` packs in `packs.lock`. Under `work-clean` or `minimal`, the loader skips private packs cleanly with zero import errors.
+* **Protocol Parity:** Core ships `QUIPU/2.1` (`QLAW_01..12` and OpenAPI 3.1 / JSON Schema 2020-12 projection), `QLOOM/2.0` (6-plane sealing + `L4..L0` projections), `TOON` (`encode_toon`/`decode_toon`), and `OKF` (`AIX-F` trust hashing).
 * **Gateway Introspection:** Inspect registered codecs and gateway bindings via `GET /api/v1/os/gateway` on `<bind_host>:8010/os` or `tqr doctor --json`.
 
 ---
 
 ## 3. Standalone `ext4` FTS5 Vaults & Read-Only Cold Archives
 
-All runtime SQLite and FTS5 databases live as standalone `ext4` files inside `~/.local/share/<slug>/indexes/` (zero symlinks into legacy `~/.ai/`, zero `-wal`/`-shm` sidecars in read-only vaults), mounted strictly with `mode=ro&immutable=1` by `VaultMountService`.
+All runtime SQLite and FTS5 databases live as standalone `ext4` files inside `~/.local/share/<slug>/indexes/`. They avoid symlinks into legacy `~/.ai/` and omit `-wal`/`-shm` sidecars, while `VaultMountService` mounts every index with `mode=ro&immutable=1`.
 
 * **Drop-in Vault Configuration:** Place custom mounts in `~/.config/<slug>/conf.d/20-vaults.toml` (merged alphabetically alongside `conf.d/*vault*.toml`, with standalone `indexes_dir` taking precedence).
-* **Cold Archive Isolation:** Large binary or document archives on `/mnt/<drive>` (WSL2) remain read-only cold targets; only their standalone FTS5 catalog index lives on native `ext4` for fast sub-millisecond queries via `/api/v1/vaults/search`.
+* **Cold Archive Isolation:** Large binary or document archives on `/mnt/<drive>` (WSL2) remain read-only cold targets. Only their standalone FTS5 catalog index lives on native `ext4` for sub-millisecond queries via `/api/v1/vaults/search`.
 
 ```bash
 # Inspect active read-only vault mounts and query across all mounted FTS5 corpora
@@ -129,4 +127,4 @@ tqr-maintenance plugins attach ~/src/projects/oss/taxis --apply --json
 tqr update --apply --with-live-hosts --json
 ```
 
-Read [CONFIGURATION_AND_PROFILES.md](CONFIGURATION_AND_PROFILES.md) for full `config.toml` and `packs.lock` schemas, and [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for `suspend`, `resume`, `ignore`, and `upgrade` workflows.
+Read [CONFIGURATION_AND_PROFILES.md](CONFIGURATION_AND_PROFILES.md) for full `config.toml` and `packs.lock` schemas. Read [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for `suspend`, `resume`, `ignore`, and `upgrade` workflows.

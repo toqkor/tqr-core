@@ -58,6 +58,9 @@ SECRET_ASSIGN_UNQUOTED_RE = re.compile(
     rf"""(?i)(?:^|[\s])(?:export\s+)?{_CREDENTIAL_KEY_NAMES}\s*[:=]\s*([A-Za-z0-9_./+=-]{{16,}})(?:\s|$|#)"""
 )
 RAW_SCRIPT_TAG_RE = re.compile(r"(?i)<\s*script\b")
+SYNTHETIC_DIATAXIS_BANNER_RE = re.compile(
+    r"^\s*[*_]{0,2}Diataxis\s+register\s*:", re.IGNORECASE
+)
 BROKEN_XDG_CONFIG_SUBPATH_RE = re.compile(
     r"(?:~|\$HOME|\$\{HOME\})/\.config/[a-z][a-z0-9-]*/"
     r"(?:bin|src|domains|okf|skills|docs|var|rules|harness|scripts|workflows|private)(?:/|\b)"
@@ -780,7 +783,11 @@ def _check_docs_receipt_layer(
             lines = fpath.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
             continue
+        in_fence = False
         for lineno, line in enumerate(lines, start=1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+                continue
             if RAW_SCRIPT_TAG_RE.search(line):
                 findings.append(
                     AuditFinding(
@@ -790,6 +797,17 @@ def _check_docs_receipt_layer(
                         path=rel,
                         line=lineno,
                         message="Raw <script> tag forbidden in public Markdown documentation.",
+                    )
+                )
+            if not in_fence and SYNTHETIC_DIATAXIS_BANNER_RE.search(line):
+                findings.append(
+                    AuditFinding(
+                        layer="docs_receipt",
+                        severity="error",
+                        rule_id="DOC-006",
+                        path=rel,
+                        line=lineno,
+                        message="Synthetic 'Diataxis register:' meta-banner forbidden in public Markdown.",
                     )
                 )
 

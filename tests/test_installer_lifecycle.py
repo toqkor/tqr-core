@@ -848,6 +848,47 @@ def test_publish_audit_catches_all_five_layers_and_passes_clean_repo(tmp_path: P
     assert r_doc.passed is False
     assert r_doc.layers["rostra_eloquence"] is False
 
+    # Layer 5 (DOC-006 synthetic Diataxis register meta-banner outside fenced code blocks)
+    banner_repo = tmp_path / "banner-fail"
+    banner_repo.mkdir()
+    (banner_repo / "README.md").write_text(
+        "# Title\n\n*Diataxis register: Explanation.*\n\nClean text.\n",
+        encoding="utf-8",
+    )
+    (banner_repo / "PUBLISH_ALLOWLIST.toml").write_text(
+        '[allowlist]\npaths = ["README.md", "PUBLISH_ALLOWLIST.toml", "PUBLISH_RECEIPT.json"]\n',
+        encoding="utf-8",
+    )
+    (banner_repo / "PUBLISH_RECEIPT.json").write_text(
+        json.dumps({"passed": True, "eloquence_score": 92.0}),
+        encoding="utf-8",
+    )
+    r_banner = run_publish_audit(banner_repo, strict=True)
+    assert r_banner.passed is False
+    assert r_banner.layers["rostra_eloquence"] is False
+    assert any(
+        f.rule_id == "DOC-006" and f.layer == "docs_receipt" and f.severity == "error"
+        for f in r_banner.findings
+    )
+
+    fenced_repo = tmp_path / "banner-fenced-ok"
+    fenced_repo.mkdir()
+    (fenced_repo / "README.md").write_text(
+        "# Title\n\n```markdown\n*Diataxis register: Explanation.*\n```\n\nClean text.\n",
+        encoding="utf-8",
+    )
+    (fenced_repo / "PUBLISH_ALLOWLIST.toml").write_text(
+        '[allowlist]\npaths = ["README.md", "PUBLISH_ALLOWLIST.toml", "PUBLISH_RECEIPT.json"]\n',
+        encoding="utf-8",
+    )
+    (fenced_repo / "PUBLISH_RECEIPT.json").write_text(
+        json.dumps({"passed": True, "eloquence_score": 92.0}),
+        encoding="utf-8",
+    )
+    r_fenced = run_publish_audit(fenced_repo, strict=True)
+    assert r_fenced.passed is True
+    assert not any(f.rule_id == "DOC-006" for f in r_fenced.findings)
+
 
 # ---------------------------------------------------------------------------
 # 7. Standalone install.py Bootstrap Smoke Test & Merkle Helper

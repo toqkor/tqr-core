@@ -1,7 +1,5 @@
 # CLI, MCP, Hook v2, and OS API Reference (`v2.3.0`)
 
-*Diataxis register: Reference.*
-
 This reference specifies all `76` core `tqr` CLI subcommands (including `install`, `update`, `plugin`, `logs`, `services`, `audit-log`, `heal`, `evolve`, `compute`, and `container`), the four executable shims (`tqr`, `tqr-mcp`, `tqr-hook`, `tqr-maintenance`), `tqr-mcp` (`20` core tools, `13` `tqr://` resources, `skills-lock.json`, `--profile`/`--shortlist`), `tqr-hook` v2 with strict `agy 1.6.4+` envelope isolation and 6-stage `protojson` parity, bidirectional `agy <-> tqr` `<Display Name> OS` FastAPI routes (`76` unique routes / `91` handlers, including Streamable HTTP MCP, Agent Readiness, and SSE Event Spine), and the `14`-view Zero-CDN multi-pane Workbench shell.
 
 Every interface derives its binary names, server name, and OpenAPI title dynamically from `BrandProfile`. Rebranding to `atlas` shifts all binaries to the `atlas` prefix while preserving every flag and JSON schema.
@@ -41,7 +39,7 @@ Global flags accepted before any subcommand: `--config-dir <PATH>`, `--profile <
 | :--- | :--- |
 | **Knowledge, Vaults & Search** | `palace`, `vault`, `search`, `lexicon`, `ai-lexicon`, `it-lexicon`, `catalog`, `resources`, `mcp-resources`, `domain` |
 | **Triad, Gates & Quality** | `triad`, `quipu`, `qloom`, `container`, `fsm`, `audit`, `secgate`, `security-gate`, `bench`, `test`, `pause-effect` |
-| **Agents, Teams & Workflows** | `agent`, `roster`, `team`, `teams`, `enterprise`, `gastown`, `gt`, `skill`, `skill-chain`, `workflow`, `concurrency` |
+| **Agents, Teams & Workflows** | `agent`, `roster`, `team`, `teams`, `enterprise`, `fleet`, `convoy`, `skill`, `skill-chain`, `workflow`, `concurrency` |
 | **Ops, Compute & Bridges** | `advise`, `commands`, `bridge`, `compute`, `colab`, `quota`, `drive`, `wsl`, `exec-compact`, `maintain`, `harness`, `dashboard`, `server`, `info`, `status`, `version`, `init`, `install`, `migrate`, `update`, `rollback`, `switch-profile` |
 
 ## 3. Composable `tqr-mcp` Server (`20` Tools, `13` `tqr://` Resources, `skills-lock.json`)

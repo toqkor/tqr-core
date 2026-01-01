@@ -137,6 +137,10 @@ def load_pack_manifest(
         allow_public_release = False
     else:
         private_quarantined = bool(data.get("private_quarantined", False))
+        if private_quarantined and data.get("allow_public_release") is True:
+            raise ValueError(
+                f"Quarantined pack {name!r} in {path} cannot set allow_public_release = true"
+            )
         allow_public_release = bool(data.get("allow_public_release", not private_quarantined))
 
     max_hook_chars = int(data.get("max_hook_chars", MAX_HOOK_CHARS_CEILING))

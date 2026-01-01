@@ -1,8 +1,6 @@
 # TQR Public Ecosystem Architecture Atlas
 
-*Diataxis register: Architecture Reference (Public Surface, v2.3.0).*
-
-TQR separates a zero-plugin-knowledge AI agent microkernel from starter batteries, public domain packs, and local runtime state. The ecosystem spans `26` clean-room Git repositories locally (mapped to the 4-repo split-visibility topology under `https://github.com/toqkor` in [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md), where `tqr-core` and `tqr-packs` are `--public` MIT and `tqr-genesis` and `tqr-maintenance` are `--private`) and four flat single-level XDG directories. Every external module attaches through the `harness-pack/v1.1` wire protocol (`24` `pluggy` `@hookspec` contracts). That boundary enforces `Plugin -> Core` inversion of control, bio-cybernetic homeostasis, dual Rust/Python parity, atomic rollbacks, and a five-layer firewall.
+TQR separates a zero-plugin-knowledge AI agent microkernel from starter batteries, public domain packs, and local runtime state. The ecosystem spans `26` clean-room Git repositories locally and four flat single-level XDG directories. Those repositories map to the 4-repo split-visibility topology under `https://github.com/toqkor` ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)): `tqr-core` and `tqr-packs` publish as `--public` MIT, while `tqr-genesis` and `tqr-maintenance` publish as `--private`. Every external module attaches through the `harness-pack/v1.1` wire protocol (`24` `pluggy` `@hookspec` contracts). That boundary enforces `Plugin -> Core` inversion of control, bio-cybernetic homeostasis, dual Rust/Python parity, atomic rollbacks, and a five-layer firewall.
 
 ## Architectural Invariants
 
@@ -41,7 +39,7 @@ TQR separates a zero-plugin-knowledge AI agent microkernel from starter batterie
 
 ## 1. Macro Public Architecture
 
-TQR organizes source repositories inside a plain parent umbrella workspace (`$SRC_ROOT/tqr/`, intentionally outside Git) while keeping every child repository on an independent clean-genesis commit graph. Clean-room repositories span three architectural tiers (`3` Tier-0 engines: `tqr-core` GitHub `--public`, `tqr-genesis` and `tqr-maintenance` GitHub `--private`; `12` Tier-1 starter batteries in `tqr-packs/catalog.toml`; and `11` Tier-2 public domain packs exported together in `toqkor/tqr-packs` `--public`). Runtime state projects into four flat single-level XDG directories and `0755` user shims. Any machine-local private extensions remain strictly local (`0` remotes) behind an opaque `packs.lock` quarantine boundary with zero presence in public source trees, catalogs, or remotes (see [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)).
+TQR organizes source repositories inside a plain parent umbrella workspace (`$SRC_ROOT/tqr/`, intentionally outside Git) while keeping every child repository on an independent clean-genesis commit graph. Clean-room repositories span three architectural tiers: `3` Tier-0 engines (`tqr-core` public, `tqr-genesis` and `tqr-maintenance` private), `12` Tier-1 starter batteries, and `11` Tier-2 public domain packs (`toqkor/tqr-packs`). Runtime state projects into four flat single-level XDG directories and `0755` user shims. Machine-local private extensions stay local (`0` remotes) behind an opaque `packs.lock` boundary with zero presence in public source trees or catalogs ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)).
 
 ```mermaid
 flowchart TD
@@ -411,7 +409,7 @@ sequenceDiagram
 
 ## 5. Dual-Kernel Pure-Safe Rust Stdio RPC and Pure-Python Parity
 
-Performance-critical scanning, cryptographic hashing, graph traversal, and telemetry rollups execute inside the zero-dependency, pure-safe Rust crate `tqr-core/rust/tqr_core_rs/` (`crate-type = ["rlib"]` plus `[[bin]] tqr-core-rs`). All three Rust modules (`lib.rs`, `algorithms.rs`, `main.rs`) enforce `#![forbid(unsafe_code)]` with `0` `unsafe` tokens and `0` C-ABI/FFI symbols. At runtime, `tqr.kernel.get_kernel()` selects `_StdioPipeRustBackend` (`tqr-core-rs --serve-stdio` binary length-prefixed pipe RPC with `ABI_VERSION = 2`, `PROTOCOL_VERSION = 1`, `MAX_FRAME_BYTES = 64 MiB`, cached by `(path, mtime_ns, pid)`), or falls back transparently to `FallbackPythonKernel` (`fallback_py.py`) under `TQR_FORCE_PY_KERNEL=1` or when no compiled binary is present.
+Performance-critical scanning, cryptographic hashing, graph traversal, and telemetry rollups execute inside the zero-dependency, pure-safe Rust crate `tqr-core/rust/tqr_core_rs/` (`rlib` plus `[[bin]] tqr-core-rs`). All three Rust modules (`lib.rs`, `algorithms.rs`, `main.rs`) enforce `#![forbid(unsafe_code)]` with `0` `cdylib`, `0` `unsafe` tokens, and `0` C-ABI/FFI symbols. At runtime, `tqr.kernel.get_kernel()` selects `_StdioPipeRustBackend` (`tqr-core-rs --serve-stdio`, `ABI_VERSION = 2`, `PROTOCOL_VERSION = 1`, `MAX_FRAME_BYTES = 64 MiB`). When `TQR_FORCE_PY_KERNEL=1` or no binary exists, it falls back transparently to `FallbackPythonKernel` (`fallback_py.py`).
 
 ```mermaid
 flowchart LR
@@ -811,7 +809,7 @@ flowchart TD
 
 ## 13. Clean-Room Repository Reference Matrix (26 Clean-Room Repos and `toqkor` GitHub Visibility)
 
-All `26` clean-room repositories under `$SRC_ROOT/tqr/` ship active `v2.3.0` releases, conform to `ofs/v1` (`factory.yaml`), and pass strict five-layer `publish-audit` clearance locally. On `https://github.com/toqkor` ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core` and `tqr-packs` (`12` starter batteries + `11` public domain packs) publish as `--public` (`MIT`), `tqr-genesis` and `tqr-maintenance` publish as `--private`, and all `10` `tqr-packs/private/*` packs remain strictly local (`0` remotes).
+All `26` clean-room repositories under `$SRC_ROOT/tqr/` ship active `v2.3.0` (plus `v2.4.0` on three governance batteries), conform to `ofs/v1`, and pass `publish-audit` locally. On `https://github.com/toqkor` ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core` and `tqr-packs` (`12` batteries + `11` public packs) publish `--public` (`MIT`). `tqr-genesis` and `tqr-maintenance` publish `--private`, and all `10` `tqr-packs/private/*` packs stay strictly local (`0` remotes).
 
 ### 13.1 Tier-0 Clean-Room Engines (3 Repos)
 
@@ -854,7 +852,7 @@ All `26` clean-room repositories under `$SRC_ROOT/tqr/` ship active `v2.3.0` rel
 | 25 | `science` | `tqr-packs/public/science` | `tests/test_core_integration.py` | Popperian `SCI-R001` checks, VanderWeele E-values, TOST, `evolution_models.py`, and `science:fisher-may-ashby` (`register_evolution_policies`) |
 | 26 | `software_factory` | `tqr-packs/public/software_factory` | `tests/test_core_integration.py` | 7-stage `ofs/v1` conveyor, fail-closed 4-surface egress gate, Forge staging validator, Orbit drift analyzer, Portfolio scorer, Prototype router, Elastic Pod DAG coordinator |
 
-**Clean-Room & GitHub Public Fleet Count:** `3` Tier-0 Engines (`tqr-core` GitHub `--public`; `tqr-genesis` & `tqr-maintenance` GitHub `--private`) + `12` Tier-1 Starter Batteries + `11` Tier-2 Public Domain Packs (both exported as `toqkor/tqr-packs` `--public`) = **`26` Clean-Room Repositories** locally and **`4` Split-Visibility GitHub Repositories** under `https://github.com/toqkor` (`2` public MIT, `2` private), plus `10` strictly local-only `tqr-packs/private/*` repositories (`0` remotes). See [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md).
+**Clean-Room & GitHub Public Fleet Count:** Local count equals `26` Clean-Room Repositories: `3` Tier-0 Engines, `12` Tier-1 Starter Batteries, and `11` Tier-2 Public Domain Packs. GitHub hosts `4` Split-Visibility Repositories under `https://github.com/toqkor` (`tqr-core` and `tqr-packs` `--public` MIT; `tqr-genesis` and `tqr-maintenance` `--private`). All `10` `tqr-packs/private/*` repositories stay strictly local-only (`0` remotes). See [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md).
 
 ---
 

@@ -1,7 +1,5 @@
 # Quickstart and 5-Minute Onboarding (`v2.3.0`)
 
-*Diataxis register: Tutorial.*
-
 This tutorial guides you from a clean checkout to a verified Flat-XDG `tqr-core v2.3.0` workspace in five minutes across Linux, WSL2, or macOS.
 
 Blindly running an installer against your home directory risks clobbering existing IDE settings or shell profiles. `tqr-core` removes that risk because every step supports `--dry-run`, preserves legacy workspaces permanently, and writes an atomic rollback receipt.

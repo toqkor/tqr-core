@@ -1,6 +1,4 @@
-# Pack SDK Reference (`harness-pack/v1` and `harness-pack/v1.1`)
-
-*Diataxis register: Reference.*
+# Pack SDK Reference (`harness-pack/v1` and `harness-pack/v1.1`, `v2.3.0`)
 
 This reference specifies the `harness-pack/v1` and `harness-pack/v1.1` wire protocols, `pack.toml`, repo-native `factory.yaml`, all 24 `HarnessPackSpec` `@hookspec` contracts, runtime sidecar plugin discovery, and per-pack `active | suspended | ignored` lifecycle states.
 

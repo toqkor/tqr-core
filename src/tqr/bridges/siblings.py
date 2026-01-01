@@ -30,6 +30,15 @@ from tqr.sdk.registry import PackRegistry
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]*")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _PAUSE_SPLIT_RE = re.compile(r"[.!?;:\u2014\n]+")
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`]+`")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_MD_TABLE_LINE_RE = re.compile(r"^\s*\|")
+_MD_BADGE_LINE_RE = re.compile(r"^\s*\[!\[")
+_MD_HR_LINE_RE = re.compile(r"^\s*---+")
+_DIATAXIS_META_BANNER_RE = re.compile(
+    r"^\s*[*_]{0,2}Diataxis\s+register\s*:", re.IGNORECASE | re.MULTILINE
+)
 _PASSIVE_RE = re.compile(
     r"\b(?:am|is|are|was|were|be|been|being)\s+[a-z]{3,}ed\b",
     re.IGNORECASE,
@@ -480,11 +489,36 @@ def bridge_eloquence_audit(
 ) -> dict[str, Any]:
     """Audit prose clarity and passive voice via optional `eloquence_engine` or stdlib."""
     mode, mod = _load_sibling_module("eloquence_engine", force_fallback=force_fallback)
-    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(text.strip()) if s.strip()]
-    words = _WORD_RE.findall(text)
-    passive_hits = len(_PASSIVE_RE.findall(text))
+    stripped_text = _FENCED_CODE_RE.sub("", text)
+    prose_lines = [
+        line
+        for line in stripped_text.splitlines()
+        if not (
+            _MD_TABLE_LINE_RE.match(line)
+            or _MD_BADGE_LINE_RE.match(line)
+            or _MD_HR_LINE_RE.match(line)
+        )
+    ]
+    prose = "\n".join(prose_lines)
+    meta_banners = len(_DIATAXIS_META_BANNER_RE.findall(prose))
+    prose = _MD_LINK_RE.sub(r"\1", prose)
+    prose = _INLINE_CODE_RE.sub("code", prose)
+    em_dashes = prose.count("\u2014")
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(prose.strip()) if s.strip()]
+    words = _WORD_RE.findall(prose)
+    passive_hits = len(_PASSIVE_RE.findall(prose))
     long_sentences = sum(1 for s in sentences if len(_WORD_RE.findall(s)) > 25)
-    score = round(max(0.0, 100.0 - passive_hits * 10.0 - long_sentences * 6.0), 2)
+    score = round(
+        max(
+            0.0,
+            100.0
+            - passive_hits * 10.0
+            - long_sentences * 6.0
+            - em_dashes * 5.0
+            - meta_banners * 15.0,
+        ),
+        2,
+    )
     return {
         "backend": (
             "sibling:eloquence_engine" if (mode == "sibling" and mod is not None) else "stdlib"
@@ -494,8 +528,10 @@ def bridge_eloquence_audit(
         "sentence_count": len(sentences),
         "passive_voice_hits": passive_hits,
         "long_sentences": long_sentences,
+        "em_dashes": em_dashes,
+        "meta_banners": meta_banners,
         "score": score,
-        "passed": score >= 80.0 and passive_hits == 0,
+        "passed": score >= 80.0 and passive_hits == 0 and em_dashes == 0 and meta_banners == 0,
     }
 
 

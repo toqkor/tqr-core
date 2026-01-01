@@ -1,8 +1,8 @@
 # Getting Started Across Linux, WSL2, and macOS
 
-*Diataxis register: Tutorial (Cross-Platform Onboarding).*
+Follow this tutorial to install TQR `v2.3.0` safely on Linux, WSL2, or macOS. You verify all four shims and CI gates, connect native `agy 1.6.4+` CLI and `Kilo AI`, bootstrap an independent fork, or run beside `~/.ai`.
 
-Follow this tutorial to install TQR `v2.3.0` safely on Linux, WSL2, or macOS, verify all four shims and CI gates, connect native `agy 1.6.4+` CLI and `Kilo AI`, bootstrap an independent fork, or run modular TQR beside preserved `~/.ai`. For the full Day-2 upgrade and lossless `agy` + `systemd --user` migration playbook, read [INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md](INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md).
+For the Day-2 upgrade and lossless `agy` plus `systemd --user` migration playbook, read [INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md](INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md).
 
 Running an unpreviewed installer risks editing shell profiles, placing WSL2 hot state on slow Windows mounts, or colliding with legacy ports. Every workflow below previews disk mutations with `--dry-run` first and validates health via `tqr doctor --json`.
 
@@ -14,7 +14,7 @@ Confirm three baseline tools before running the bootstrapper:
 
 * **Python `>= 3.11`:** Powers zero-dependency `install.py`, `tqr-genesis` scripts, `tqr-maintenance`, and `tqr-core` (`pluggy>=1.5.0`).
 * **Git:** Manages all 36 clean-genesis repositories and commit pinning in `packs.lock`.
-* **Rust `cargo` (Optional):** Compiles `tqr_core_rs` (`rlib` + `tqr-core-rs` binary: crate-wide `#![forbid(unsafe_code)]`, `--serve-stdio` RPC, `0` `unsafe`/FFI). When `cargo` lacks availability, `tqr.kernel` runs pure-Python stdlib code automatically.
+* **Rust `cargo` (Optional):** Compiles `tqr_core_rs` (`rlib` + `tqr-core-rs --serve-stdio`, `#![forbid(unsafe_code)]`, `0` `cdylib`/`C-ABI`/`unsafe`). Without `cargo`, `tqr.kernel` runs pure-Python stdlib code automatically.
 
 Preflight enforces strict platform invariants across operating systems.
 
@@ -53,7 +53,7 @@ tqr install --no-modify-path
 tqr install --non-interactive --preset recommended --no-modify-path --yes
 ```
 
-The installer verifies OS guards, writes `BrandProfile`, maps flat XDG paths, activates starter batteries, stages non-destructive host IDE adapters inside `~/.local/share/tqr/host-adapters/` (including the zero-warning native `agy 1.6.4+` plugin bundle `agy-plugin/tqr/` with `plugin.json` `2.3.0`, `assets/logo.svg`, `156` agents, `65` rules, `190` projected skills + `88` overflow catalog, and root 6-stage `protojson` `hooks.json <= 8,000` chars plus full `Kilo AI` `.kilocode/` + `.kilocodemodes`), installs four `0755` shims at `~/.local/bin/{tqr,tqr-mcp,tqr-hook,tqr-maintenance}`, and commits `gen-0001` with `wal.jsonl` and `install-receipt.json`.
+The installer verifies OS guards, writes `BrandProfile`, maps flat XDG paths, and activates starter batteries. It stages non-destructive host adapters under `~/.local/share/tqr/host-adapters/`, including native `agy 1.6.4+` (`agy-plugin/tqr/`, `plugin.json` `2.3.0`, `assets/logo.svg`, `156` agents, `65` rules, `190` skills, root `hooks.json <= 8,000` chars) and `Kilo AI` (`.kilocode/`, `.kilocodemodes`). It also installs four `0755` shims at `~/.local/bin/{tqr,tqr-mcp,tqr-hook,tqr-maintenance}` and commits `gen-0001` with `wal.jsonl` and `install-receipt.json`.
 
 ### Step 3: Verify Health, Shims, Services, Homeostasis, and 36-Repo CI Drift Gate
 
@@ -71,7 +71,12 @@ python3 ci/run_ci_drift_gate.py --json
 python3 ci/run_ecosystem_matrix_gate.py --json
 ```
 
-Confirm `ok: true` in `tqr doctor --services --json` (including `0` broken services and verified `skills-lock.json` SHA-256 checksums), `valid: true` in `tqr config validate --json` and `tqr audit-log verify --json`, `status: "HOMEOSTATIC"` in `tqr evolve status --json`, and `passed: true` in `ci/run_ci_drift_gate.py --json` (`26/26` public PASS, `10/10` private BLOCKED, `100.0%` dual-mode `ConformanceBench v2`).
+Check these output fields after running the verification suite:
+
+* `tqr doctor --services --json` reports `ok: true`, `0` broken services, and verified `skills-lock.json` SHA-256 checksums.
+* `tqr config validate --json` and `tqr audit-log verify --json` both report `valid: true`.
+* `tqr evolve status --json` reports `status: "HOMEOSTATIC"`.
+* `ci/run_ci_drift_gate.py --json` reports `passed: true` (`26/26` public PASS, `10/10` private BLOCKED, `100.0%` dual-mode `ConformanceBench v2`).
 
 ### Step 4: Start the Modular Workbench and Maintenance Control Center
 
@@ -103,7 +108,7 @@ Inspect the preview to confirm single-slug paths (`~/src/atlas/`, `~/.config/atl
 
 ## 4. Path C: Side-by-Side Coexistence With Legacy `~/.ai`
 
-Existing `~/.ai` workspaces stay permanently read-only with zero file deletions. Modular TQR activates side-by-side in `~/.config/tqr/` on `<loopback>:8010/os`, mounts legacy SQLite FTS5 corpora read-only via `VaultMountService` (`mode=ro&immutable=1`), leaves legacy services on `<loopback>:8001` untouched, and writes Kaizen experience cards cleanly into `~/.local/share/tqr/vaults/kaizen/`.
+Existing `~/.ai` workspaces stay permanently read-only with zero file deletions. Modular TQR activates side-by-side in `~/.config/tqr/` on `<loopback>:8010/os` and mounts legacy SQLite FTS5 corpora read-only via `VaultMountService` (`mode=ro&immutable=1`). Legacy services on `<loopback>:8001` stay untouched, and Kaizen experience cards write cleanly into `~/.local/share/tqr/vaults/kaizen/`.
 
 ```bash
 # Preview migrate-legacy setup with permanent read-only protection
@@ -125,8 +130,8 @@ For one-command overrides without touching `config.toml`, pass `--profile legacy
 
 ## 5. Next Steps and Rollback Discipline
 
-* Read the flagship [INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md](INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md) for `tqr update`, `tqr-genesis` blank-machine setup, and lossless `agy 1.6.4+` + `systemd --user` migration (`tqr-maintenance agy {status,audit,cutover,rollback}`).
-* Read the flagship [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for intake routing, external runtime plugin onboarding, native `agy` plugin activation, `Kilo AI` setup, and SemVer wave releases.
+* Read [INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md](INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md) for `tqr update`, `tqr-genesis` blank-machine setup, and lossless `agy` plus `systemd --user` migration.
+* Read [ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md) for intake routing, external plugin onboarding, native `agy` plugin activation, `Kilo AI` setup, and SemVer wave releases.
 * Review TOML schemas and secret hygiene in [CONFIGURATION_AND_PROFILES.md](CONFIGURATION_AND_PROFILES.md).
 * Keep [TROUBLESHOOTING_AND_DEBUGGING.md](TROUBLESHOOTING_AND_DEBUGGING.md) handy for `tqr doctor`, `tqr-maintenance heal`, or WAL triage.
 * Reverse any unwanted generation atomically with `tqr rollback --dry-run` (or `tqr os rollback --dry-run`) followed by `tqr rollback`.

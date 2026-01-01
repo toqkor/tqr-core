@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "mempalace": {
+      "command": "/home/user/python_env/envs/gemini-env/bin/python",
+      "args": [
+        "-m",
+        "mempalace.mcp_server"
+      ],
+      "timeout": 30000
+    },
+    "context7": {
+      "command": "/home/user/python_env/envs/gemini-env/bin/npx",
+      "args": [
+        "-y",
+        "@upstash/context7-mcp"
+      ],
+      "timeout": 30000
+    },
+    "tqr": {
+      "command": "/home/user/python_env/envs/gemini-env/bin/python",
+      "args": [
+        "-m",
+        "tqr",
+        "mcp",
+        "serve"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      },
+      "timeout": 30000
+    }
+  }
+}

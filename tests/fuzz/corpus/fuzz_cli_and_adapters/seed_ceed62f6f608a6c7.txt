@@ -1,0 +1,1 @@
+["fsm", "--intent", "refactoring", "--json"]

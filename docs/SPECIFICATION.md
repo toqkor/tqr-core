@@ -1,7 +1,5 @@
 # `tqr-core` Normative Architecture and Protocol Specification (`v2.3.0`)
 
-*Diataxis register: Reference Specification.*
-
 - **Status and Version:** Normative Technical Specification (`v2.3.0`)
 - **Runtime:** Python `3.11+` (`67` allowlisted `src/tqr/` files, `pluggy>=1.5.0` sole required dependency); optional Pure Safe Rust (`#![forbid(unsafe_code)]`) `tqr-core-rs` (`rlib` + stdio binary, `12` algorithms, `0` C-ABI/FFI exports, `0` `ctypes`)
 - **Contracts:** `harness-pack/v1` & `harness-pack/v1.1` (`HOOKSPEC_NAMESPACE = "harness_pack_v1"`, `24` `@hookspec`), MCP `2025-03-26` (`20` core tools + `13` `tqr://` resources), `MAX_HOOK_OUTPUT_CHARS = 8000`, `15` hook events / `18` capabilities, `76` CLI cmds, `76` core REST routes (`91` handlers, `14` views), loopback port `8010`

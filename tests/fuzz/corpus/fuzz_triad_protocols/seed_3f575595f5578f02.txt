@@ -1,0 +1,1 @@
+{"product_name": "tqr", "entity": "TaskPartition", "capability": "execute_tool_chain", "journey": "Subagent parallel task dispatch with Bernstein safety", "rule": "Gate 0 Invariant: Zero Shell Injection"}

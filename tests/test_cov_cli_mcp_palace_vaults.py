@@ -1769,12 +1769,12 @@ class TestCliExtendedCommands(unittest.TestCase):
             rc, out = _run_cli(["roster", "--force-fallback", "--json"], config=cfg, registry=reg)
             self.assertEqual(rc, 0)
 
-            # team / teams / gastown / gt
+            # team / teams / fleet / convoy
             for cmd_name, action in (
                 ("team", "status"),
                 ("teams", "list"),
-                ("gastown", "audit-agents"),
-                ("gt", "teammate"),
+                ("fleet", "audit-agents"),
+                ("convoy", "teammate"),
             ):
                 rc, out = _run_cli([cmd_name, action], config=cfg, registry=reg)
                 self.assertEqual(rc, 0)

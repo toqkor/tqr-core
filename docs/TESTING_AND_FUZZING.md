@@ -1,7 +1,5 @@
 # Testing, Fuzzing, and Mutation Verification (`v2.3.0`)
 
-*Diataxis register: Reference and How-To.*
-
 `tqr-core` enforces a 4-tier verification pyramid across Python (`src/tqr/**`) and Rust (`rust/tqr_core_rs/**`) with zero workspace cache pollution (all caches routed to `/tmp`).
 
 ## 1. The 4-Tier Verification Pyramid

@@ -324,7 +324,7 @@ class PackRegistry:
             return False
         return not (
             self.config.active_profile in {"minimal", "work-clean"}
-            and pack_info.tier == "private"
+            and (pack_info.tier == "private" or pack_info.private_quarantined)
         )
 
     def _entrypoint_groups(self) -> tuple[str, ...]:

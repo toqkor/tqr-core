@@ -1,7 +1,5 @@
 # Install and Day-2 Operations Runbook (`v2.3.0`)
 
-*Diataxis: How-To Runbook.*
-
 Follow these steps to install `tqr-core v2.3.0` on Linux, WSL2, or macOS via `tqr install --profile <name>`, upgrade existing workstations transactionally with `tqr update`, deploy zero-warning native `agy 1.6.4+` plugin (`< 20,000`-token skill budget) and full `Kilo AI` host adapters, manage four executable shims, and execute safe Day-2 lifecycle operations. For the full umbrella fresh-install and lossless `agy` + `systemd --user` migration playbook, read `~/src/tqr/docs/INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md`.
 
 Every mutating command supports `--dry-run`, because blind configuration edits risk breaking active workspaces. Preview changes first, verify `tqr config validate --json` and `skills-lock.json`, and keep rollback receipts intact.

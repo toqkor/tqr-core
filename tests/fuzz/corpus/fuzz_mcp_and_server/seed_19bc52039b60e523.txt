@@ -1,0 +1,26 @@
+{
+  "prompt-logger": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/home/user/python_env/envs/gemini-env/bin/python /home/user/.ai/scripts/log_prompt_hook.py"
+      }
+    ]
+  },
+  "gate0-sentinel": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/home/user/.ai/bin/tqr hook preinvocation"
+      }
+    ]
+  },
+  "tqr-linter": {
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "/home/user/python_env/envs/gemini-env/bin/python /home/user/.ai/scripts/tqr_hook.py"
+      }
+    ]
+  }
+}

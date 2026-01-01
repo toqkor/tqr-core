@@ -1,7 +1,5 @@
 # Agent Router for `tqr-core`
 
-*Diataxis register: Reference.*
-
 This router directs AI coding agents inside `tqr-core` to strict repository invariants, module ownership boundaries, and verification commands.
 
 `tqr-core` ships as a public, zero-domain microkernel, so any leak of private domain logic or personal paths breaks publication gates immediately. Read the relevant module and follow these contracts before editing files.
@@ -29,7 +27,7 @@ Core code splits into foundation modules and host runtime modules with clear int
 | Path | Responsibility |
 | :--- | :--- |
 | `src/tqr/identity.py`, `config.py` | White-label `BrandProfile`, slug validation, flat XDG loader |
-| `src/tqr/sdk/` | `HarnessPackSpec` (19 `@hookspec` contracts), `PackGateway`, `PackRegistry`, `TqrClient` |
+| `src/tqr/sdk/` | `HarnessPackSpec` (24 `@hookspec` contracts), `PackGateway`, `PackRegistry`, `TqrClient` |
 | `src/tqr/protocols/` | `OKF`, `QUIPU/2.1`, `QLOOM/2.0`, `TOON`, and `Gate-0` engines |
 | `src/tqr/kernel/`, `rust/tqr_core_rs/` | Safe Rust acceleration crate and pure-Python stdlib fallback |
 | `install.py`, `src/tqr/installer/` | 7-step cross-platform installer, 12 starter batteries, adapters |

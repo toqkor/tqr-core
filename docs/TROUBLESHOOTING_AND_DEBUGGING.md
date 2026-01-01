@@ -1,7 +1,5 @@
 # Troubleshooting and Debugging Playbook (`v2.3.0`)
 
-*Diataxis register: How-To Runbook.*
-
 Use this symptom-first playbook to diagnose and resolve installation guards, Flat-XDG schema errors, pure-safe `tqr-core-rs` stdio worker loading, `packs.lock` lifecycle states, `skills-lock.json` tampering, `tqr-hook` v2 blocks, MCP resource issues, `agy` / `Kilo AI` adapter skew, port `:8010` conflicts, and generation rollbacks across Linux, WSL2, and macOS.
 
 Start every debugging session with read-only inspection (`tqr doctor --json`, `tqr os status --json`, `TQR_LOG_LEVEL=DEBUG`), because blind edits destroy audit evidence needed for clean recovery.

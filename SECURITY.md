@@ -1,7 +1,5 @@
 # Security Policy
 
-*Diataxis register: Reference.*
-
 `tqr-core` enforces defense-in-depth security across configuration, plugins, lifecycle hooks, local HTTP services, and public releases. Treat any bypass of these guards as a security vulnerability and report it privately.
 
 ## Supported Versions

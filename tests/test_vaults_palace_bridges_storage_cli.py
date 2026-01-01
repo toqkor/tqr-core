@@ -574,6 +574,24 @@ def test_sibling_bridges_probe_dynamic_register_and_masked_import_fallbacks(
     assert bridge_rostra_adjudicate(["a", "b"], [["a", "b"]])["accepted"] == ["a"]
     assert bridge_qualitas_spc(10.5, 9.5, 10.0, 0.1)["capable"] is True
     assert bridge_eloquence_audit("Write clear active sentences cleanly.")["passed"] is True
+    md_ok = (
+        "# Title\n\n"
+        "[![Badge](https://example.invalid/b.svg)](LICENSE)\n\n"
+        "---\n\n"
+        "| Col | Value |\n| :--- | :--- |\n| A | `code` |\n\n"
+        "Read [the guide](docs/GUIDE.md) for `command` usage.\n\n"
+        "```markdown\n*Diataxis register: Explanation.*\n```\n"
+    )
+    assert bridge_eloquence_audit(md_ok, force_fallback=True)["passed"] is True
+    md_banner = bridge_eloquence_audit(
+        "# Title\n\n*Diataxis register: Explanation.*\n\nClean prose.\n",
+        force_fallback=True,
+    )
+    assert md_banner["passed"] is False
+    assert md_banner["meta_banners"] == 1
+    md_em = bridge_eloquence_audit("Write clear prose\u2014avoid em-dashes.", force_fallback=True)
+    assert md_em["passed"] is False
+    assert md_em["em_dashes"] == 1
     assert bridge_orthography_check("Clean typography text.")["passed"] is True
     assert bridge_cortex_status()["status"] == "ready"
     assert bridge_roster_list()["backend"] == "stdlib"
@@ -621,8 +639,8 @@ def test_extended_generic_cli_commands_and_json_outputs(tmp_path: Path) -> None:
         ["agent", "--json"],
         ["roster", "--force-fallback", "--json"],
         ["team", "status", "--json"],
-        ["gastown", "status", "--json"],
-        ["gt", "status", "--json"],
+        ["fleet", "status", "--json"],
+        ["convoy", "status", "--json"],
         ["concurrency", "--json"],
         ["skill", "list", "--json"],
         ["skill-chain", "--json"],

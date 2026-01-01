@@ -1,7 +1,5 @@
 # Security Architecture and Publication Firewall (`v2.3.0`)
 
-*Diataxis register: Reference and Explanation.*
-
 This guide details the threat model, Gate-0 and `tqr-hook` v2 security invariants (including PreToolUse envelope isolation and declarative rule scoping), `<= 8000`-character hook guard, `skills-lock.json` integrity verification, read-only FTS5 vault isolation, private pack quarantine locks, and the 5-layer `tqr publish-audit --strict --require-allowlist --require-receipt` firewall enforced by `tqr-core v2.3.0`.
 
 Open-core agent workspaces face a sharp hazard: one stray private domain name, personal path, tampered skill file, or unredacted credential inside a public commit exposes proprietary context permanently in Git history. `tqr-core` neutralizes that risk mechanically through deterministic, fail-closed gates.

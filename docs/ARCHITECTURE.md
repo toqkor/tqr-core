@@ -1,7 +1,5 @@
 # `tqr-core` Architecture (`v2.3.0`)
 
-*Diataxis register: Explanation.*
-
 `tqr-core` isolates generic agent orchestration inside a hexagonal `pluggy` microkernel so starter batteries, domain packs, companion maintenance engines, and external runtime plugins evolve independently without contaminating core releases.
 
 Monolithic AI agent repositories mix core runtime code, private data connectors, and machine-specific paths in one history. Publishing open-core primitives therefore becomes slow and risky. `tqr-core v2.3.0` eliminates that coupling through seven architectural pillars: a hexagonal 24-`@hookspec` microkernel (`67` Python/`py.typed` files) with `PackGateway`, a pure-safe Rust `tqr-core-rs` (`--serve-stdio`) / Python dual-kernel, flat single-level XDG roots, read-only FTS5 vaults, Knowledge Palace v2, a bidirectional `agy <-> tqr` SQLite OS control plane, and atomic generation lifecycles.

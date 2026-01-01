@@ -1,7 +1,5 @@
 # Configuration Reference (`v2.3.0`)
 
-*Diataxis register: Reference.*
-
 This reference documents every Flat-XDG file, TOML key, environment variable, `migrate_config_schema()` rule (invoked automatically by `tqr update` and `tqr configure`), `packs.lock` lifecycle state (`active | suspended | ignored`), `skills-lock.json` integrity manifest, Draft 2020-12 schema rule, lexical `conf.d/` merge order, multi-machine profile overlays (`default`, `minimal`, `legacy-ai`, `home-private`, `work-clean`), and `0600` secret reference in `tqr-core v2.3.0`.
 
 Misplaced directories or double-nested brand folders break discovery and rollback checks, because preflight enforces single-level XDG roots strictly. Verify every change with `tqr config validate` before committing.

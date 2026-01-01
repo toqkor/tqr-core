@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "tqr_gate0_inspect", "arguments": {"payload": "valid code"}}, "id": 4}
