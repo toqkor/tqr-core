@@ -1,0 +1,58 @@
+# White-label Docker Compose stack for TQR OS & isolated worker containers.
+services:
+  tqr-os:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile
+    image: tqr-os:2.3.0
+    container_name: tqr-os
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8010"
+    environment:
+      - TQR_CAPABILITY_TOKEN=${TQR_CAPABILITY_TOKEN:-}
+      - TQR_ALLOWED_HOSTS=${TQR_ALLOWED_HOSTS:-tqr-os}
+      - TQR_PROFILE=${TQR_PROFILE:-default}
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+    volumes:
+      - tqr_config:/var/lib/tqr/config
+      - tqr_data:/var/lib/tqr/data
+      - tqr_state:/var/lib/tqr/state
+      - tqr_cache:/var/lib/tqr/cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 768m
+    cpus: 2.0
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8010/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  tqr-worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile
+    image: tqr-os:2.3.0
+    container_name: tqr-worker
+    profiles: ["sandbox", "wsl"]
+    command: ["tqr", "doctor", "--json"]
+    environment:
+      - TQR_PROFILE=${TQR_PROFILE:-work-clean}
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+    volumes:
+      - tqr_config:/var/lib/tqr/config:ro
+      - tqr_data:/var/lib/tqr/data:ro
+      - tqr_state:/var/lib/tqr/state
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 512m
+    cpus: 1.0
+    restart: "no"
+
+volumes:
+  tqr_config:
+  tqr_data:
+  tqr_state:
+  tqr_cache:

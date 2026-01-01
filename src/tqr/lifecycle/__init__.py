@@ -1,0 +1,83 @@
+"""Transactional OS lifecycle engine, generation rollback, Day-2 ops, and publish-audit."""
+
+from __future__ import annotations
+
+from tqr.lifecycle.generations import (
+    GenerationInfo,
+    create_backup_snapshot,
+    get_current_generation,
+    list_backups,
+    list_generations,
+    next_generation_id,
+    rollback_generation,
+    switch_profile,
+    verify_generation_merkle,
+)
+from tqr.lifecycle.publish_audit import (
+    PROHIBITED_PATH_DIGESTS,
+    PROHIBITED_TOKEN_DIGESTS,
+    AuditFinding,
+    PublishAuditReport,
+    load_private_fleet_digests,
+    run_publish_audit,
+)
+from tqr.lifecycle.relocate_rebrand import (
+    RELOCATABLE_PATH_KEYS,
+    rebrand,
+    relocate_paths,
+)
+from tqr.lifecycle.transactions import (
+    GENESIS_HASH,
+    ExecutionPlan,
+    LegacyImmutabilityError,
+    PlanAction,
+    TransactionEngine,
+    TransactionFailureError,
+    TransactionResult,
+    append_wal_entry,
+    atomic_symlink,
+    atomic_write_bytes,
+    atomic_write_text,
+    canonical_json,
+    compute_merkle_root,
+    sha256_bytes,
+    sha256_file,
+    verify_wal_chain,
+)
+
+__all__ = [
+    "GENESIS_HASH",
+    "PROHIBITED_PATH_DIGESTS",
+    "PROHIBITED_TOKEN_DIGESTS",
+    "RELOCATABLE_PATH_KEYS",
+    "AuditFinding",
+    "ExecutionPlan",
+    "GenerationInfo",
+    "LegacyImmutabilityError",
+    "PlanAction",
+    "PublishAuditReport",
+    "TransactionEngine",
+    "TransactionFailureError",
+    "TransactionResult",
+    "append_wal_entry",
+    "atomic_symlink",
+    "atomic_write_bytes",
+    "atomic_write_text",
+    "canonical_json",
+    "compute_merkle_root",
+    "create_backup_snapshot",
+    "get_current_generation",
+    "list_backups",
+    "list_generations",
+    "load_private_fleet_digests",
+    "next_generation_id",
+    "rebrand",
+    "relocate_paths",
+    "rollback_generation",
+    "run_publish_audit",
+    "sha256_bytes",
+    "sha256_file",
+    "switch_profile",
+    "verify_generation_merkle",
+    "verify_wal_chain",
+]

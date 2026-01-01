@@ -1,0 +1,23 @@
+[package]
+name = "tqr_core_rs"
+version = "2.3.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-safe Rust acceleration primitives and persistent stdio worker binary for TQR Core (byte scanner, SHA-256 Merkle helper, Kahn DAG sorter, RRF scorer)."
+publish = false
+
+[lib]
+name = "tqr_core_rs"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "tqr-core-rs"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[dependencies]

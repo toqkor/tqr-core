@@ -1,0 +1,172 @@
+name: TQR Core CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      python_version:
+        description: Python version for quality, typing, and conformance jobs
+        required: false
+        type: string
+        default: "3.12"
+      core_dir:
+        description: Relative path to the tqr-core repository root
+        required: false
+        type: string
+        default: "."
+      genesis_dir:
+        description: Optional path to sibling tqr-genesis checkout for ConformanceBench v2
+        required: false
+        type: string
+        default: "../tqr-genesis"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tqr-core-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  python-quality-and-tests:
+    name: Python Lint, Strict Typing, and Unit Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install tqr-core with dev and runtime extras
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,all]"
+
+      - name: Run Ruff static lint
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: ruff check .
+
+      - name: Run Mypy strict type check
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: mypy --strict --warn-unreachable src
+
+      - name: Run Pytest suite
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: pytest --import-mode=importlib -q tests
+
+  packaging-minimal-and-server-extras:
+    name: Packaging Smoke (pluggy-only and [server]-only venvs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ inputs.python_version || '3.12' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version || '3.12' }}
+
+      - name: Verify pluggy-only minimal install (no PyYAML or FastAPI)
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: |
+          python -m venv /tmp/venv-pluggy-only
+          /tmp/venv-pluggy-only/bin/python -m pip install --upgrade pip
+          /tmp/venv-pluggy-only/bin/python -m pip install .
+          /tmp/venv-pluggy-only/bin/tqr --version
+          /tmp/venv-pluggy-only/bin/tqr ofs-validate factory.yaml --json
+          /tmp/venv-pluggy-only/bin/python -c "import importlib; importlib.import_module('tqr.server.workbench_ui'); from tqr.protocols.okf import validate_okf_document; doc = '---\ntype: Reference\ntitle: Self\nstatus: stable\ngenerated:\n  by: human:alice\n  at: 2026-01-01T00:00:00Z\nverified:\n  - by: human:alice\n    at: 2026-01-02T00:00:00Z\n---\nBody\n'; res = validate_okf_document(doc); assert not res.valid"
+          rm -rf /tmp/venv-pluggy-only
+
+      - name: Verify [server]-only extra installs pyyaml and boots FastAPI app
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: |
+          python -m venv /tmp/venv-server-only
+          /tmp/venv-server-only/bin/python -m pip install --upgrade pip
+          /tmp/venv-server-only/bin/python -m pip install ".[server]"
+          /tmp/venv-server-only/bin/python -c "import yaml; from tqr.server.app import create_app; app = create_app(); assert app is not None"
+          rm -rf /tmp/venv-server-only
+
+  rust-dual-kernel:
+    name: Safe Rust Dual-Kernel Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify crate-wide forbid(unsafe_code), zero external crates, tqr-core-rs binary, and tests
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: |
+          for rs in rust/tqr_core_rs/src/lib.rs rust/tqr_core_rs/src/algorithms.rs rust/tqr_core_rs/src/main.rs; do
+            test -f "${rs}"
+            grep -q '#!\[forbid(unsafe_code)\]' "${rs}"
+          done
+          test ! -e rust/tqr_core_rs/src/ffi.rs
+          ! grep -q 'cdylib' rust/tqr_core_rs/Cargo.toml
+          cargo test --manifest-path rust/tqr_core_rs/Cargo.toml
+          cargo build --release --manifest-path rust/tqr_core_rs/Cargo.toml
+
+  publish-firewall-and-conformance:
+    name: Publish Firewall and ConformanceBench v2
+    runs-on: ubuntu-latest
+    needs:
+      - python-quality-and-tests
+      - packaging-minimal-and-server-extras
+      - rust-dual-kernel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ inputs.python_version || '3.12' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version || '3.12' }}
+
+      - name: Install tqr-core with server and schema extras
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all]"
+
+      - name: Run 5-layer publish-audit --strict --require-allowlist
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: tqr publish-audit --strict --require-allowlist . --json
+
+      - name: Run Gate-0 security scan
+        working-directory: ${{ inputs.core_dir || '.' }}
+        run: tqr gate0 . --json
+
+      - name: Run ConformanceBench v2 and Genome Drift Gate when genesis checkout exists
+        working-directory: ${{ inputs.core_dir || '.' }}
+        env:
+          GENESIS_DIR: ${{ inputs.genesis_dir || '../tqr-genesis' }}
+        run: |
+          if [ -f "${GENESIS_DIR}/scripts/verify_conformance.py" ]; then
+            python -S "${GENESIS_DIR}/scripts/compile_genome.py" --source . --check --json
+            python -S "${GENESIS_DIR}/scripts/verify_conformance.py" --target . --strict --suite all --json
+            python "${GENESIS_DIR}/scripts/verify_conformance.py" --target . --strict --suite all --json
+          else
+            echo "Sibling tqr-genesis checkout not mounted; run tqr-genesis-drift-ci.yml for cross-repo drift verification."
+          fi

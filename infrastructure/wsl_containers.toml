@@ -1,0 +1,83 @@
+# White-label WSL2 / Linux Container Profiles for TQR Core v2.3.0
+schema_version = "1.0"
+
+[limits]
+host_ram_mb = 5900
+max_concurrent_containers = 2
+max_concurrent_ram_mb = 2300
+local_gpu_vram_budget_mb = 1850
+gpu_max_num_ctx = 2048
+require_native_ext4 = true
+allow_drvfs_cold_vaults = true
+ntfs_policy = "cold_vaults_only"
+probe_timeout_seconds = 1.5
+
+[[engine_priority]]
+engine = "docker"
+probe_timeout_seconds = 1.5
+
+[[engine_priority]]
+engine = "wslc"
+probe_timeout_seconds = 1.5
+
+[[engine_priority]]
+engine = "bwrap"
+probe_timeout_seconds = 1.5
+
+[[engine_priority]]
+engine = "unshare"
+probe_timeout_seconds = 1.5
+
+[profiles.harness]
+name = "tqr-agent-sandbox"
+base_image = "python:3.12-slim"
+memory_limit = "768m"
+cpus = 2.0
+storage_limit_gb = 2
+network = "none"
+description = "Disposable sandbox for subagents executing write operations under Bernstein isolation."
+
+[profiles.coding]
+name = "tqr-sec-sandbox"
+base_image = "python:3.12-slim"
+memory_limit = "1024m"
+cpus = 2.0
+storage_limit_gb = 5
+network = "none"
+description = "Security verification and untrusted code execution sandbox."
+
+[profiles.media]
+name = "tqr-doc-media"
+base_image = "ubuntu:24.04"
+memory_limit = "1280m"
+cpus = 3.0
+storage_limit_gb = 10
+network = "bridge"
+description = "Headless document conversion and media validation testbed."
+
+[profiles.quant]
+name = "tqr-quant-worker"
+base_image = "python:3.12-slim"
+memory_limit = "768m"
+cpus = 2.0
+storage_limit_gb = 2
+network = "bridge"
+description = "Isolated numerical simulation and analytics worker."
+
+[profiles.arena]
+name = "tqr-eval-arena"
+base_image = "python:3.12-slim"
+memory_limit = "1024m"
+cpus = 3.0
+storage_limit_gb = 5
+network = "none"
+description = "Hermetic tournament and sealed evaluation execution sandbox."
+
+[profiles.software_factory]
+name = "tqr-software-factory"
+base_image = "python:3.12-slim"
+memory_limit = "1024m"
+cpus = 2.0
+storage_limit_gb = 5
+network = "bridge"
+description = "Automated software factory CI sandbox for pytest, ruff, and mypy verification."

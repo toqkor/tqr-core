@@ -1,0 +1,93 @@
+"""Domain-agnostic core protocol modules (OKF, OFS, QUIPU/2.1, QLOOM/2.0, TOON, Gate-0)."""
+
+from tqr.protocols.gate0 import (
+    DEFAULT_MAX_HOOK_CHARS,
+    Gate0Violation,
+    enforce_hook_budget,
+    scan_text,
+)
+from tqr.protocols.ofs import (
+    OFS_API_VERSION,
+    OFS_VALID_KINDS,
+    load_yaml_document,
+    parse_yaml_subset,
+    validate_ofs_document,
+)
+from tqr.protocols.okf import (
+    OkfValidationResult,
+    parse_frontmatter,
+    validate_okf_document,
+    validate_okf_frontmatter,
+)
+from tqr.protocols.qloom import (
+    QLOOM_PLANES,
+    QLOOM_VERSION,
+    BernsteinConflict,
+    WeavePlanResult,
+    WeaveTask,
+    check_bernstein_disjoint,
+    compute_qloom_seal,
+    project_qloom_level,
+    seal_qloom_packet,
+    topological_sort,
+    verify_qloom_packet,
+    verify_weave,
+)
+from tqr.protocols.quipu import (
+    GENESIS_PREV_HASH,
+    QUIPU_SCHEMA_VERSION,
+    QuipuAttestation,
+    attest_payload,
+    compute_merkle_root,
+    compute_sha256,
+    format_quipu_record,
+    quipu_to_openapi_31,
+    verify_attestation,
+    verify_quipu_chain,
+    verify_quipu_v21_document,
+)
+from tqr.protocols.toon import (
+    decode_toon,
+    encode_toon,
+)
+
+__all__ = [
+    "DEFAULT_MAX_HOOK_CHARS",
+    "GENESIS_PREV_HASH",
+    "OFS_API_VERSION",
+    "OFS_VALID_KINDS",
+    "QLOOM_PLANES",
+    "QLOOM_VERSION",
+    "QUIPU_SCHEMA_VERSION",
+    "BernsteinConflict",
+    "Gate0Violation",
+    "OkfValidationResult",
+    "QuipuAttestation",
+    "WeavePlanResult",
+    "WeaveTask",
+    "attest_payload",
+    "check_bernstein_disjoint",
+    "compute_merkle_root",
+    "compute_qloom_seal",
+    "compute_sha256",
+    "decode_toon",
+    "encode_toon",
+    "enforce_hook_budget",
+    "format_quipu_record",
+    "load_yaml_document",
+    "parse_frontmatter",
+    "parse_yaml_subset",
+    "project_qloom_level",
+    "quipu_to_openapi_31",
+    "scan_text",
+    "seal_qloom_packet",
+    "topological_sort",
+    "validate_ofs_document",
+    "validate_okf_document",
+    "validate_okf_frontmatter",
+    "verify_attestation",
+    "verify_qloom_packet",
+    "verify_quipu_chain",
+    "verify_quipu_v21_document",
+    "verify_weave",
+]

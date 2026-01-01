@@ -1,0 +1,131 @@
+"""7-step cross-platform white-label harness installer (Linux, WSL2, macOS)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tqr.installer.planner import (
+    AGY_CORE_ROUTER_MAX_BYTES,
+    AGY_MAX_ASSET_BYTES,
+    AGY_PLUGIN_VERSION,
+    DEFAULT_LOOPBACK_HOST,
+    HOST_ADAPTER_SPEC,
+    adapt_hosts,
+    build_install_plan,
+    enforce_hook_limit,
+    merge_mcp_json,
+    merge_shell_rc,
+    plan_workspace_adaptation,
+    remove_shell_rc_block,
+    render_agy_plugin_hooks_json,
+    render_agy_plugin_logo_svg,
+    render_config_schema_json,
+    render_config_toml,
+    render_host_hooks_json,
+    render_identity_toml,
+    render_packs_lock,
+    render_platform_dropin_toml,
+    render_profile_toml,
+    render_systemd_server_unit,
+    render_workspace_toml,
+    write_preset_toml,
+)
+from tqr.installer.preflight import (
+    COLD_ARCHIVE_KEYS,
+    HOT_STATE_PATH_KEYS,
+    PlatformInfo,
+    detect_platform,
+    is_drvfs_path,
+    preflight_check,
+    validate_macos_apfs,
+    validate_no_double_nesting,
+    validate_wsl2_paths,
+)
+from tqr.installer.presets import (
+    BATTERY_ID_RE,
+    MAX_HOOK_CHARS,
+    PRESET_NAMES,
+    SLUG_RE,
+    SUPPORTED_HOST_ADAPTERS,
+    SUPPORTED_MODES,
+    SUPPORTED_PROFILES,
+    InstallerSelection,
+    default_paths_for_slug,
+    discover_battery_catalog,
+    load_preset_file,
+    resolve_preset,
+    selection_from_mapping,
+    validate_batteries,
+    validate_host_adapters,
+    validate_slug,
+)
+from tqr.installer.updater import UpdateResult, run_update
+from tqr.installer.wizard import main, run_configure, run_installer
+
+
+def __getattr__(name: str) -> Any:
+    if name in {"PUBLIC_SAFE_BATTERIES", "BATTERY_DESCRIPTIONS", "BATTERY_PRESETS"}:
+        from tqr.installer import presets as _presets
+
+        return getattr(_presets, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+__all__ = [
+    "AGY_CORE_ROUTER_MAX_BYTES",
+    "AGY_MAX_ASSET_BYTES",
+    "AGY_PLUGIN_VERSION",
+    "BATTERY_DESCRIPTIONS",
+    "BATTERY_ID_RE",
+    "BATTERY_PRESETS",
+    "COLD_ARCHIVE_KEYS",
+    "DEFAULT_LOOPBACK_HOST",
+    "HOST_ADAPTER_SPEC",
+    "HOT_STATE_PATH_KEYS",
+    "MAX_HOOK_CHARS",
+    "PRESET_NAMES",
+    "PUBLIC_SAFE_BATTERIES",
+    "SLUG_RE",
+    "SUPPORTED_HOST_ADAPTERS",
+    "SUPPORTED_MODES",
+    "SUPPORTED_PROFILES",
+    "InstallerSelection",
+    "PlatformInfo",
+    "UpdateResult",
+    "adapt_hosts",
+    "build_install_plan",
+    "default_paths_for_slug",
+    "detect_platform",
+    "discover_battery_catalog",
+    "enforce_hook_limit",
+    "is_drvfs_path",
+    "load_preset_file",
+    "main",
+    "merge_mcp_json",
+    "merge_shell_rc",
+    "plan_workspace_adaptation",
+    "preflight_check",
+    "remove_shell_rc_block",
+    "render_agy_plugin_hooks_json",
+    "render_agy_plugin_logo_svg",
+    "render_config_schema_json",
+    "render_config_toml",
+    "render_host_hooks_json",
+    "render_identity_toml",
+    "render_packs_lock",
+    "render_platform_dropin_toml",
+    "render_profile_toml",
+    "render_systemd_server_unit",
+    "render_workspace_toml",
+    "resolve_preset",
+    "run_configure",
+    "run_installer",
+    "run_update",
+    "selection_from_mapping",
+    "validate_batteries",
+    "validate_host_adapters",
+    "validate_macos_apfs",
+    "validate_no_double_nesting",
+    "validate_slug",
+    "validate_wsl2_paths",
+    "write_preset_toml",
+]

@@ -1,0 +1,36 @@
+TQR Core
+Copyright (c) 2026 TQR Contributors
+
+This product includes software licensed under the MIT License.
+See the LICENSE file in this repository for full license terms.
+
+-------------------------------------------------------------------------------
+Runtime Dependencies
+-------------------------------------------------------------------------------
+
+pluggy (https://github.com/pytest-dev/pluggy)
+License: MIT License
+Copyright (c) 2015 Holger Krekel and contributors
+
+-------------------------------------------------------------------------------
+Optional Feature Dependencies (Not Required for Core Runtime)
+-------------------------------------------------------------------------------
+
+When operators install optional extras (`[schema]`, `[server]`, `[yaml]`,
+`[toml-write]`, or `[all]`), Python package managers install third-party
+packages under their respective open-source licenses:
+
+- jsonschema (MIT License)
+- FastAPI (MIT License)
+- Uvicorn (BSD-3-Clause License)
+- PyYAML (MIT License)
+- tomli-w (MIT License)
+
+-------------------------------------------------------------------------------
+Pure Safe Rust Kernel (`rust/tqr_core_rs`)
+-------------------------------------------------------------------------------
+
+The optional `tqr_core_rs` crate (`rlib` library and `tqr-core-rs` stdio worker
+binary) uses `#![forbid(unsafe_code)]` crate-wide with zero `unsafe`, depends
+solely on the Rust standard library (`[dependencies]` is empty), and ships
+under the MIT License.
