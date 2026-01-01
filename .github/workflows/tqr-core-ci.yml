@@ -65,6 +65,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Set up stable Rust toolchain for dual-kernel parity tests
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust dual-kernel tqr-core-rs binary
+        working-directory: tqr-core
+        run: cargo build --release --manifest-path rust/tqr_core_rs/Cargo.toml
+
       - name: Install tqr-core with dev and runtime extras
         working-directory: tqr-core
         run: |

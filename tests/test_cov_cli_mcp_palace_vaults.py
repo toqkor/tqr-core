@@ -1307,11 +1307,19 @@ class TestCliMainAndCoreCommands(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("Path relocation failed", out)
 
-            rc, out = _run_cli(
-                ["paths", "relocate", "state_dir", "/mnt/c/forbidden-drvfs", "--dry-run", "--json"],
-                config=cfg,
-                registry=reg,
-            )
+            from dataclasses import replace as _dc_replace
+
+            from tqr.installer.preflight import detect_platform as _real_detect_platform
+
+            with mock.patch(
+                "tqr.lifecycle.relocate_rebrand.detect_platform",
+                return_value=_dc_replace(_real_detect_platform(), os_name="wsl2"),
+            ):
+                rc, out = _run_cli(
+                    ["paths", "relocate", "state_dir", "/mnt/c/forbidden-drvfs", "--dry-run", "--json"],
+                    config=cfg,
+                    registry=reg,
+                )
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["ok"])
 
