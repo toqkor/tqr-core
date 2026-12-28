@@ -1,8 +1,18 @@
 # Competitive Research: `tqr-core` vs Agent Frameworks & Microkernels (2024–2026)
 
+## Executive Summary
+
 `tqr-core` (`v2.5.0`) occupies a distinct engineering wedge: a **zero-domain, white-label AI agent microkernel** built on `pluggy` with a pure-safe Rust (`#![forbid(unsafe_code)]`) stdio co-process, flat single-level XDG runtime roots, read-only SQLite FTS5 vaults, out-of-git WAL observability, and transactional `gen-NNNN` generations.
 
 Unlike full-stack agent frameworks that bundle domain prompts, cloud telemetry, or distributed compute schedulers, `tqr-core` isolates orchestration mechanics behind `24` `@hookspec` contracts (`harness-pack/v1.1`) so public batteries, private domain packs, and external sidecar plugins evolve independently.
+
+## Key Findings (2024–2026)
+
+1. **Zero-domain microkernels eliminate publication leaks:** Separating generic runtime mechanics behind `pluggy` `@hookspec`/`@hookimpl` contracts prevents credentials and private workflows from leaking into open-source cores — `https://github.com/pytest-dev/pluggy`.
+2. **Rust cores with Python interfaces dominate CLI/runtime performance:** `uv` (~90k+ stars), `ruff` (~50k+ stars), and `pydantic-core` (~1.8k stars) prove that shipping a Rust engine behind a Python API yields 10x–100x speedups while preserving ergonomic UX — `https://github.com/astral-sh/uv`, `https://github.com/astral-sh/ruff`, `https://github.com/pydantic/pydantic-core`.
+3. **Pure-safe stdio co-processes avoid `cdylib`/FFI complexity:** Running `tqr-core-rs --serve-stdio` with `#![forbid(unsafe_code)]` and a bit-identical Python fallback eliminates platform wheel-matrix friction compared to native C-ABI extensions — `https://github.com/PyO3/maturin`.
+4. **Multi-agent frameworks are consolidating around stateful graphs and MCP:** `LangGraph` (~46k+ stars) leads durable graph execution, `CrewAI` (~62k+ stars) leads role-playing Crews, `FastMCP` (~26k–29k+ stars) leads decorator-driven MCP servers, while `AutoGen` (~62k+ stars) is in maintenance mode — `https://github.com/langchain-ai/langgraph`, `https://github.com/crewAIInc/crewAI`, `https://gofastmcp.com/`, `https://github.com/microsoft/autogen`.
+5. **Hybrid SQLite FTS5 + graph retrieval beats pure vector search for identifiers:** Local-first memory layers pair BM25 lexical search with graph traversal because embeddings miss exact error codes, API routes, and file paths — `https://coworker.ai/`, `https://xerj.org/`.
 
 ---
 
@@ -40,13 +50,20 @@ Unlike full-stack agent frameworks that bundle domain prompts, cloud telemetry, 
 
 ---
 
-## 3. When NOT to Use `tqr-core`
+## 3. When to Choose Competitors Instead
 
 - **Single-script prototypes or throwaway notebooks:** Use plain Python or `pydantic-ai`.
 - **Standalone MCP servers with no pack ecosystem:** Use **`FastMCP`** (`modelcontextprotocol/python-sdk`).
 - **Cloud-scale distributed LLM training or serving:** Use **`Ray`**.
 - **Cyclic LLM graph workflows with managed cloud checkpointing:** Use **`LangGraph`**.
 - **Rapid role-playing multi-agent demos:** Use **`CrewAI`**.
+- **Enterprise .NET/C# host environments:** Use **`Semantic Kernel`**.
+- **Minimal Python plugin discovery without XDG/MCP/WAL:** Use **`pluggy`** directly.
+
+### Operational Trade-Off Summary
+
+- Adopting `tqr-core` pays off when teams need reproducible flat-XDG runtime isolation, split-visibility public/private pack governance, atomic generation rollback, and zero-domain Rust/Python parity on a single host.
+- For ephemeral scripts or cloud-managed multi-tenant workflows, lighter single-layer libraries reduce operational surface area.
 
 ---
 
@@ -64,3 +81,14 @@ Unlike full-stack agent frameworks that bundle domain prompts, cloud telemetry, 
 10. `ray-project/ray` — `https://github.com/ray-project/ray`
 11. `pytest-dev/pluggy` — `https://github.com/pytest-dev/pluggy`
 12. Mem0 / Graphiti / Letta / Cognee comparisons (2025–2026) — `https://coworker.ai/`, `https://xerj.org/`, `https://mnemoverse.com/`
+
+---
+
+## 5. Summary Recommendation
+
+Choose `tqr-core` when you need a **single-host, zero-domain agent microkernel** with flat single-level XDG runtime roots, `#![forbid(unsafe_code)]` Rust stdio acceleration with Python fallback, read-only SQLite FTS5 vaults, out-of-git WAL observability, and strict public/private pack separation.
+
+- **Public/private split safety:** 5-layer `publish-audit --strict --require-allowlist --require-receipt`.
+- **Reversible operations:** Atomic `gen-NNNN` generations with Merkle verification and `rollback_generation()`.
+- **Composability:** `24` `@hookspec` contracts over `harness-pack/v1.1`, `20` MCP core tools, `13` `tqr://` resources, and `76` REST routes.
+- **No daemon sprawl:** Single local POSIX workspace; zero cloud lock-in or background container requirements.

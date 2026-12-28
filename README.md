@@ -10,17 +10,11 @@
 
 **`tqr-core`** delivers a zero-domain, white-label AI agent microkernel built on `pluggy`. It pairs flat XDG configuration, atomic generations, and a pure-safe Rust stdio co-process kernel. The core also mounts read-only FTS5 vaults, Knowledge Palace v2, an observable SQLite OS control plane, and `harness-pack/v1.1`.
 
-Monolithic agent workspaces mix private domain logic, credentials, and personal paths inside one repository. Teams struggle to publish reusable core tooling safely under that layout. `tqr-core` keeps domain code outside the core and mounts packs dynamically across `24` `@hookspec` contracts.
-
 ---
 
-## When NOT to Use
+## The Problem
 
-* **Single-script prototypes or throwaway notebooks:** Skip this hexagonal microkernel when one small script needs no pack boundaries or schema validation.
-
-* **Cloud-hosted multi-tenant SaaS orchestration:** `tqr-core` binds strictly to `<bind_host>:8010/os` and local POSIX generations. Deploy a distributed cluster scheduler for remote multi-tenant workloads.
-
-* **Binary blob or streaming dataset storage:** Local XDG vaults mount read-only SQLite FTS5 indexes and text artifacts. Store gigabyte media or model weights in object storage instead.
+Monolithic agent workspaces mix private domain logic, credentials, and personal paths inside one repository. Teams struggle to publish reusable core tooling safely under that layout. `tqr-core` keeps domain code outside the core and mounts packs dynamically across `24` `@hookspec` contracts.
 
 ---
 
@@ -149,6 +143,14 @@ Register the composable `stdio` MCP server (`tqr-mcp`) in your coding client:
 | **Read-Only FTS5 Vaults** | **Yes** (`mode=ro&immutable=1`) | No | No | No | No | No | No | No |
 
 See [Competitive Research](docs/COMPETITIVE_RESEARCH.md) for full profiles and verified 2024–2026 citations.
+
+## When NOT to Use
+
+* **Single-script prototypes or throwaway notebooks:** Skip this hexagonal microkernel when one small script needs no pack boundaries or schema validation.
+
+* **Cloud-hosted multi-tenant SaaS orchestration:** `tqr-core` binds strictly to `<bind_host>:8010/os` and local POSIX generations. Deploy a distributed cluster scheduler for remote multi-tenant workloads.
+
+* **Binary blob or streaming dataset storage:** Local XDG vaults mount read-only SQLite FTS5 indexes and text artifacts. Store gigabyte media or model weights in object storage instead.
 
 ## Documentation Navigation
 
