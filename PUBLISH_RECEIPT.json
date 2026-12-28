@@ -2,7 +2,7 @@
   "allow_public_release": true,
   "allowlist_manifest": "PUBLISH_ALLOWLIST.toml",
   "eloquence_score": 100.0,
-  "files_scanned": 254,
+  "files_scanned": 255,
   "generated_at": "2026-01-01T00:00:00Z",
   "layers": {
     "allowlist": true,

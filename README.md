@@ -1,6 +1,6 @@
 # tqr-core
 
-[![Version: 2.3.0](https://img.shields.io/badge/version-2.3.0-blue.svg)](CHANGELOG.md)
+[![Version: 2.5.0](https://img.shields.io/badge/version-2.5.0-blue.svg)](CHANGELOG.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Runtime Deps: 1 (pluggy)](https://img.shields.io/badge/dependencies-1%20(pluggy)-10b981.svg)](#quickstart-in-60-seconds)
@@ -24,7 +24,7 @@ Monolithic agent workspaces mix private domain logic, credentials, and personal 
 
 ---
 
-## Purpose and Target Use Cases (`v2.3.0`)
+## Purpose and Target Use Cases (`v2.5.0`)
 
 1. **Zero-Domain Open-Core Separation (`67` Python Modules, `24` `@hookspec` Contracts):** Core holds zero hardcoded plugin literals and requires only `pluggy>=1.5.0`. External `catalog.toml` manifests and `tqr.plugins.manager` mount packs, codecs, and lifecycle hooks dynamically.
 
@@ -47,7 +47,7 @@ Monolithic agent workspaces mix private domain logic, credentials, and personal 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for trade-off rationale, or [docs/SPECIFICATION.md](docs/SPECIFICATION.md) for normative contracts.
 
 ```text
-  ~/src/<slug>/<slug>-core/ (Hexagonal Zero-Domain Microkernel, v2.3.0)
+  ~/src/<slug>/<slug>-core/ (Hexagonal Zero-Domain Microkernel, v2.5.0)
         |
         +--> Flat XDG Hub (~/.config/<slug>/) & 4 SQLite WAL DBs (logs, audit, monitoring, evolution)
         |      |-- identity.toml | config.toml | conf.d/*.toml | profiles/*.toml | packs.lock
@@ -138,6 +138,18 @@ Register the composable `stdio` MCP server (`tqr-mcp`) in your coding client:
 
 ---
 
+## Competitive Comparison Matrix
+
+| Dimension | `tqr-core` (`v2.5.0`) | LangGraph | AutoGen | CrewAI | FastMCP | Semantic Kernel | Ray | `pluggy` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Domain / Plugin Separation** | **Yes** (`24` `@hookspec`s) | Partial | No | Partial | Partial | Partial | N/A | **Yes** |
+| **Safe Rust + Python Fallback** | **Yes** (`forbid(unsafe_code)`) | No | No | No | No | No | Partial | No |
+| **Flat XDG + Atomic Generations** | **Yes** (`gen-NNNN` + WAL) | No | No | No | No | No | No | No |
+| **Native MCP + Resources** | **Yes** (`20` tools, `13` URIs) | Adapter | Adapter | Adapter | **Yes** | Adapter | No | No |
+| **Read-Only FTS5 Vaults** | **Yes** (`mode=ro&immutable=1`) | No | No | No | No | No | No | No |
+
+See [Competitive Research](docs/COMPETITIVE_RESEARCH.md) for full profiles and verified 2024–2026 citations.
+
 ## Documentation Navigation
 
 Each document isolates one topic so operators locate tutorials, procedures, specifications, and diagnostics quickly.
@@ -149,7 +161,8 @@ Each document isolates one topic so operators locate tutorials, procedures, spec
 | [Quickstart & Onboarding](docs/QUICKSTART_AND_ONBOARDING.md) | Tutorial | Five-minute Linux, WSL2, macOS setup and first pack |
 | [Install & Operations Runbook](docs/INSTALL_AND_OPERATIONS.md) | How-To | `tqr install`, `tqr update`, `agy`/`Kilo AI` adapters, Day-2 ops, `gen-NNNN` rollback |
 | [Architecture Guide](docs/ARCHITECTURE.md) | Explanation | Hexagonal core, `tqr-core-rs --serve-stdio`, Palace v2, SQLite OS, Rostra ADRs |
-| [Agent Router](AGENTS.md) & [Release Log](CHANGELOG.md) | Reference | Repository invariants and Keep a Changelog `v2.3.0` |
+| [Competitive Research](docs/COMPETITIVE_RESEARCH.md) | Research | `tqr-core` vs LangGraph, AutoGen, CrewAI, FastMCP, Semantic Kernel, Ray, `pluggy` |
+| [Agent Router](AGENTS.md) & [Release Log](CHANGELOG.md) | Reference | Repository invariants and Keep a Changelog `v2.5.0` |
 
 ### Normative Specifications and API Contracts
 

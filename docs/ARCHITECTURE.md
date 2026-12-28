@@ -1,8 +1,8 @@
-# `tqr-core` Architecture (`v2.3.0`)
+# `tqr-core` Architecture (`v2.5.0`)
 
 `tqr-core` isolates generic agent orchestration inside a hexagonal `pluggy` microkernel so starter batteries, domain packs, companion maintenance engines, and external runtime plugins evolve independently without contaminating core releases.
 
-Monolithic AI agent repositories mix core runtime code, private data connectors, and machine-specific paths in one history. Publishing open-core primitives therefore becomes slow and risky. `tqr-core v2.3.0` eliminates that coupling through seven architectural pillars: a hexagonal 24-`@hookspec` microkernel (`67` Python/`py.typed` files) with `PackGateway`, a pure-safe Rust `tqr-core-rs` (`--serve-stdio`) / Python dual-kernel, flat single-level XDG roots, read-only FTS5 vaults, Knowledge Palace v2, a bidirectional `agy <-> tqr` SQLite OS control plane, and atomic generation lifecycles.
+Monolithic AI agent repositories mix core runtime code, private data connectors, and machine-specific paths in one history. Publishing open-core primitives therefore becomes slow and risky. `tqr-core v2.5.0` eliminates that coupling through seven architectural pillars: a hexagonal 24-`@hookspec` microkernel (`67` Python/`py.typed` files) with `PackGateway`, a pure-safe Rust `tqr-core-rs` (`--serve-stdio`) / Python dual-kernel, flat single-level XDG roots, read-only FTS5 vaults, Knowledge Palace v2, a bidirectional `agy <-> tqr` SQLite OS control plane, and atomic generation lifecycles.
 
 ## 1. Hexagonal `pluggy` Microkernel (`harness-pack/v1.1`)
 
@@ -79,6 +79,22 @@ Before public commits, `tqr publish-audit --strict --require-allowlist --require
 | `TD-4` | State switching (`TWO_WAY_DOOR`) | Atomic `gen-NNNN` + SQLite WAL | Merkle rollback + restart durability |
 | `TD-5` | Pack automation (`TWO_WAY_DOOR`) | Repo-Native `factory.yaml` + `tqr-maintenance` | Private quarantine + 8-vector drift |
 | `TD-6` | OS Workbench & Plugins (`TWO_WAY_DOOR`) | Modular Pack Routers + Sidecar External Plugins | Zero upstream coupling + `/api/v1/packs/*` isolation |
+
+## 8. Benchmarks & FMEA Controls
+
+- **Warm `get_kernel()` lookup:** `~0.004 ms` (`425x` faster than uncached discovery) via `(pid, env)` resolved stdio backend caching.
+- **Zero-domain core:** `67` Python modules, `0` hardcoded plugin literals, `99.16%` unit statement coverage, `24` `@hookspec` contracts, `12` Rust primitives + `5` batch RPC accelerators (`Opcodes 13..17`), `#![forbid(unsafe_code)]`, `0` C-ABI/FFI exports.
+- **Failure Mode & Effects Analysis (FMEA) Summary:**
+
+| Failure Mode | Potential Effect | Control / Mitigation |
+| :--- | :--- | :--- |
+| Rust binary missing or `TQR_FORCE_PY_KERNEL=1` | Runtime crash or degraded path | Transparent `FallbackPythonKernel` with bit-identical stdlib outputs |
+| Partial install / failed upgrade | Broken runtime state | Staging in `tmp-gen-NNNN/`, Merkle root check, atomic `os.replace()`, `rollback_generation()` |
+| Writable handle on external FTS5 vault | Source DB corruption or WAL/SHM sidecars | Strictly `mode=ro&immutable=1` SQLite URI |
+| Private identifier or secret leak in public commit | Confidential data exposure | 5-layer `publish-audit --strict --require-allowlist --require-receipt` |
+| Oversized hook output flooding agent context | Context exhaustion | Hard `8000`-character output ceiling in `tqr-hook` v2 |
+
+See [Competitive Research](COMPETITIVE_RESEARCH.md) for how `tqr-core` compares to LangGraph, AutoGen, CrewAI, FastMCP, Semantic Kernel, Ray, and `pluggy`.
 
 ## When NOT to Use This Architecture
 

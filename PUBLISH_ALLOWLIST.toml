@@ -16,6 +16,7 @@ paths = [
   "ci/run_ci_drift_gate.py",
   "docs/ARCHITECTURE.md",
   "docs/CLI_MCP_AND_OS_API_REFERENCE.md",
+  "docs/COMPETITIVE_RESEARCH.md",
   "docs/CONFIGURATION_REFERENCE.md",
   "docs/INSTALL_AND_OPERATIONS.md",
   "docs/PACK_SDK_REFERENCE.md",
