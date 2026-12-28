@@ -1,6 +1,6 @@
 # TQR Ecosystem Overview
 
-The TQR ecosystem separates generic AI agent orchestration from domain knowledge and machine-local runtime state. It uses an umbrella workspace of 36 independent Git repositories and four flat single-level XDG directories.
+The TQR ecosystem separates generic AI agent orchestration from domain knowledge and machine-local runtime state. It uses an umbrella workspace of 37 independent Git repositories and four flat single-level XDG directories.
 
 Monolithic agent workspaces fail whenever teams try to publish reusable engineering primitives. Proprietary domain rules, personal directory paths, and credentials accumulate inside the same commit history as core parsers.
 
@@ -14,8 +14,8 @@ Dropping thirty-plus repositories directly inside `~/src/` creates flat sibling 
 
 TQR chooses a plain **Source Umbrella Workspace** (`~/src/<slug>/`, default `~/src/tqr/`):
 
-* **No Parent `.git` Directory:** `~/src/tqr/` holds `WORKSPACE.toml`, `README.md`, `docs/`, `ci/`, and `tests_runtime/` outside Git. Each of the 36 child repositories maintains an independent clean-genesis commit graph.
-* **Strict Visibility Separation (`https://github.com/toqkor`):** Under the 3-tier topology ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core/` and `tqr-packs/` (`12` starter batteries, `11` public packs, and [catalog.toml](../tqr-packs/catalog.toml)) ship as `--public` MIT GitHub repositories. `tqr-genesis/` and `tqr-maintenance/` ship as `--private` GitHub repositories while passing clean-room `publish-audit --strict` locally. All `10` quarantined private packs (`tqr-packs/private/`) stay strictly local-only with `0` remotes.
+* **No Parent `.git` Directory:** `~/src/tqr/` holds `WORKSPACE.toml`, `README.md`, `docs/`, `ci/`, and `tests_runtime/` outside Git. Each of the 37 child repositories maintains an independent clean-genesis commit graph.
+* **Strict Visibility Separation (`https://github.com/toqkor`):** Under the 3-tier topology ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core/` and `tqr-packs/` (`12` starter batteries, `12` public packs, and [catalog.toml](../tqr-packs/catalog.toml)) ship as `--public` MIT GitHub repositories. `tqr-genesis/` and `tqr-maintenance/` ship as `--private` GitHub repositories while passing clean-room `publish-audit --strict` locally. All `10` quarantined private packs (`tqr-packs/private/`) stay strictly local-only with `0` remotes.
 * **Flat Single-Level XDG Runtime:** Configuration, shared runtime assets, transactional state, and caches stay flat at `~/.config/<slug>/`, `~/.local/share/<slug>/`, `~/.local/state/<slug>/`, and `~/.cache/<slug>/`. Named `profiles/*.toml` files (`default`, `home-private`, `work-clean`, `minimal`, `legacy-ai`) isolate operating modes without double-nested folders.
 
 ---
@@ -35,8 +35,8 @@ Starter batteries, domain packs, and machine-local runtime planes complete the f
 | Tier | Path Pattern | Scope (`v2.5.0` Active) | Publication Policy |
 | :--- | :--- | :--- | :--- |
 | **Tier 2: Batteries** | `$SRC_ROOT/<slug>-packs/batteries/` | 12 `battery-*` modules (`9` at `v2.5.0`, `1` at `v2.4.0`, `2` at `v2.3.0`), 118 agents, zero binary fonts | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 11 public domain packs (`5` at `v2.5.0`, `6` at `v2.3.0`, incl. `EXP-140.md` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 10 quarantined private domain packs (`2` at `v2.5.0`, `8` at `v2.3.0`, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
+| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 11 public domain packs (`5` at `v2.5.0`, `6` at `v2.3.0`, incl. `directives` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
+| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 11 quarantined private domain packs (`3` at `v2.5.0`, `8` at `v2.3.0`, incl. `okf` & private `experiences/`, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
 | **Runtime & Plugins** | `~/.local/{bin,share,state}/<slug>/` | 4 shims, `installed-packs/`, sidecar `plugins/`, `skills-lock.json`, `control_plane.sqlite3`, 4 `observability/*.sqlite3`, `vaults/kaizen/` | Machine-local (never committed) |
 
 Sixteen Bernstein-disjoint delivery waves reached `v2.3.0`, followed by `v2.4.0` governance upgrades on `battery-enterprise-hub`, `battery-multi-agent`, and `battery-genesis-sdk`:
@@ -72,7 +72,7 @@ Packs and external runtime plugins attach across `24` `@hookspec` contracts: the
 
 Repo-native Open Factory Spec (`ofs/v1`) manifests pair with declarative MEOW workflows inside `~/.local/share/tqr/workflows/`. Any failing deterministic scorer trips an Andon quarantine halt immediately.
 
-At the umbrella boundary, `ci/run_ci_drift_gate.py` ([ci/README.md](../ci/README.md)) verifies four stages read-only: zero `tqr-genesis` genome drift (`5/5`), `100.0%` dual-mode `ConformanceBench v2`, `26/26` clean-room `publish-audit --strict --require-allowlist --require-receipt` passes, and `10/10` private hard blocks via opaque SHA-256 digests. The 4-regime runtime check `ci/run_ecosystem_matrix_gate.py` complements it.
+At the umbrella boundary, `ci/run_ci_drift_gate.py` ([ci/README.md](../ci/README.md)) verifies four stages read-only: zero `tqr-genesis` genome drift (`5/5`), `100.0%` dual-mode `ConformanceBench v2`, `27/27` clean-room `publish-audit --strict --require-allowlist --require-receipt` passes, and `10/10` private hard blocks via opaque SHA-256 digests. The 4-regime runtime check `ci/run_ecosystem_matrix_gate.py` complements it.
 
 Read these companion guides for full operational details:
 

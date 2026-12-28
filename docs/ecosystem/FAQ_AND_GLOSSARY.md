@@ -1,8 +1,8 @@
 # Frequently Asked Questions and Ecosystem Glossary
 
-This guide answers recurring questions about the 36-repo TQR umbrella ecosystem (`v2.3.0` core + `v2.4.0` governance batteries). It defines every normative term across core, genesis, maintenance, batteries, domain packs, external plugins, observability, evolution, CI, and vaults.
+This guide answers recurring questions about the 37-repo TQR umbrella ecosystem (`v2.5.0`). It defines every normative term across core, genesis, maintenance, batteries, domain packs, external plugins, observability, evolution, CI, and vaults.
 
-Shared terminology prevents drift across 36 independent repositories. When two packs reuse the same phrase for different mechanisms, automation gates fail. Use these canonical definitions across code, manifests, and documentation.
+Shared terminology prevents drift across 37 independent repositories. When two packs reuse the same phrase for different mechanisms, automation gates fail. Use these canonical definitions across code, manifests, and documentation.
 
 ---
 
@@ -10,7 +10,7 @@ Shared terminology prevents drift across 36 independent repositories. When two p
 
 ### 1. Why does `~/src/tqr/` stay outside Git?
 
-Omitting a parent `.git` directory lets all 36 child repositories (`tqr-core/`, `tqr-genesis/`, `tqr-maintenance/`, 12 batteries, 11 public packs, 10 private packs) keep independent histories. Operators still avoid flat sibling clutter inside `~/src/` because [WORKSPACE.toml](../WORKSPACE.toml), `docs/`, `ci/`, and `tests_runtime/` organize the entire workspace.
+Omitting a parent `.git` directory lets all 37 child repositories (`tqr-core/`, `tqr-genesis/`, `tqr-maintenance/`, 12 batteries, 12 public packs, 10 private packs) keep independent histories. Operators still avoid flat sibling clutter inside `~/src/` because [WORKSPACE.toml](../WORKSPACE.toml), `docs/`, `ci/`, and `tests_runtime/` organize the entire workspace.
 
 ### 2. Why use flat single-level XDG (`~/.config/tqr/`) instead of nested folders?
 
@@ -30,7 +30,7 @@ Yes. Run `install.py --mode independent-fork --slug atlas` (or `tqr rebrand --to
 
 ### 6. How do `tqr-genesis`, `tqr-maintenance`, shims, and the CI Drift Gate fit together?
 
-[tqr-genesis](../tqr-genesis/README.md) locks `tqr-core` contracts with zero third-party dependencies ([Specification](../tqr-genesis/docs/SPECIFICATION.md), [ConformanceBench v2](../tqr-genesis/docs/CLI_AND_BENCHMARK_REFERENCE.md)). `tqr-maintenance` monitors 8 drift vectors, heals transactionally, plans SemVer and 3-phase co-evolution waves, builds exports, and manages runtime plugins. Four `0755` shims sit at `~/.local/bin/{tqr,tqr-mcp,tqr-hook,tqr-maintenance}`. Meanwhile, [ci/README.md](../ci/README.md) verifies zero drift, dual-mode conformance, 36-repo firewall boundaries, and 4-regime runtime homeostasis read-only.
+[tqr-genesis](../tqr-genesis/README.md) locks `tqr-core` contracts with zero third-party dependencies ([Specification](../tqr-genesis/docs/SPECIFICATION.md), [ConformanceBench v2](../tqr-genesis/docs/CLI_AND_BENCHMARK_REFERENCE.md)). `tqr-maintenance` monitors 8 drift vectors, heals transactionally, plans SemVer and 3-phase co-evolution waves, builds exports, and manages runtime plugins. Four `0755` shims sit at `~/.local/bin/{tqr,tqr-mcp,tqr-hook,tqr-maintenance}`. Meanwhile, [ci/README.md](../ci/README.md) verifies zero drift, dual-mode conformance, 37-repo firewall boundaries, and 4-regime runtime homeostasis read-only.
 
 ### 7. How do external runtime plugins work without modifying upstream repos?
 
@@ -83,7 +83,7 @@ Four operational terms govern workflows, lockfiles, and day-2 maintenance.
 
 | Term | Canonical Definition |
 | :--- | :--- |
-| **CI Drift Gate (`ci/`)** | Four-stage read-only runner (`ci/run_ci_drift_gate.py`) guarding genome, conformance, and 36-repo egress |
+| **CI Drift Gate (`ci/`)** | Four-stage read-only runner (`ci/run_ci_drift_gate.py`) guarding genome, conformance, and 37-repo egress |
 | **4-Regime Matrix** | `run_ecosystem_matrix_gate.py` verifying bare core, `1-by-1` isolation, `work-clean` fleet, and full runtime with mutant injection |
 | **Core Plugin Manager** | Pure-stdlib transactional lifecycle (`tqr.plugins.manager`: install, activate, deactivate, update, uninstall, rollback) over `catalog.toml` |
 | **ObservabilityStore & Supervisor** | Out-of-git 4-DB SQLite WAL suite (`logs`, `audit`, `monitoring`, `evolution`) with FTS5 search, QUIPU chain, 6-state probes, and 8-format export |

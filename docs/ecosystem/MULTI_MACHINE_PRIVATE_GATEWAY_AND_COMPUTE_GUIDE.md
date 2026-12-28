@@ -19,7 +19,7 @@ Running an AI agent harness across a workstation, work laptop, and cloud compute
 
 ## 1. Multi-Machine Profiles (`home-private` vs `work-clean`)
 
-TQR `v2.3.0` expands `~/.config/<slug>/profiles/` to five declarative profiles. The same 26 public repositories deploy cleanly on both personal and work machines without cross-contamination:
+TQR `v2.3.0` expands `~/.config/<slug>/profiles/` to five declarative profiles. The same 27 public repositories deploy cleanly on both personal and work machines without cross-contamination:
 
 | Profile | Mode | Private Tier Loaded? | Gateway Codecs | Primary Use Case |
 | :--- | :--- | :---: | :---: | :--- |

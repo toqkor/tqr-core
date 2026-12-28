@@ -1360,6 +1360,68 @@ def test_publish_audit_blocks_all_six_bypass_probes_quarantine_and_clean_room(
     assert any(f.rule_id == "DOC-002" for f in rep_no_receipt.findings)
 
 
+def test_publish_audit_enforces_private_only_experiences_and_okf_protocol_exemption(
+    tmp_path: Path,
+) -> None:
+    """Experiences files must always be private (PRIV-EXP-001); bare 'okf' protocol prose stays allowed."""
+    # 1. Public repo with experiences/ directory fails closed with PRIV-EXP-001.
+    pub_exp_dir = tmp_path / "pub-exp-dir"
+    (pub_exp_dir / "experiences").mkdir(parents=True)
+    (pub_exp_dir / "experiences" / "EXP-001.md").write_text("# Private lesson\n", encoding="utf-8")
+    rep_dir = run_publish_audit(pub_exp_dir, strict=True, require_allowlist=False)
+    assert rep_dir.passed is False
+    assert any(f.rule_id == "PRIV-EXP-001" for f in rep_dir.findings)
+
+    # 2. Public repo with standalone EXP-042.md outside experiences/ also fails with PRIV-EXP-001.
+    pub_exp_file = tmp_path / "pub-exp-file"
+    (pub_exp_file / "docs").mkdir(parents=True)
+    (pub_exp_file / "docs" / "EXP-042.md").write_text("# Standalone lesson\n", encoding="utf-8")
+    rep_file = run_publish_audit(pub_exp_file, strict=True, require_allowlist=False)
+    assert rep_file.passed is False
+    assert any(f.rule_id == "PRIV-EXP-001" for f in rep_file.findings)
+
+    # 3. Private quarantined pack fails public audit with QUARANTINE-LOCK-001, not PRIV-EXP-001.
+    priv_pack = tmp_path / "priv-pack"
+    (priv_pack / "experiences").mkdir(parents=True)
+    (priv_pack / "pack.toml").write_text(
+        'name = "demo"\ntier = "private"\nprivate_quarantined = true\nallow_public_release = false\n',
+        encoding="utf-8",
+    )
+    (priv_pack / "experiences" / "EXP-007.md").write_text("# Private lesson\n", encoding="utf-8")
+    rep_priv = run_publish_audit(priv_pack, strict=True, require_allowlist=False)
+    assert rep_priv.passed is False
+    assert any(f.rule_id == "QUARANTINE-LOCK-001" for f in rep_priv.findings)
+    assert not any(f.rule_id == "PRIV-EXP-001" for f in rep_priv.findings)
+
+    # 4. Private fleet listing 'okf' preserves bare OKF protocol prose while blocking pack package names.
+    fleet_yaml = tmp_path / "packs-private-fleet.factory.yaml"
+    fleet_yaml.write_text("metadata:\n  repos:\n    - okf\n", encoding="utf-8")
+
+    okf_prose_repo = tmp_path / "okf-prose-repo"
+    okf_prose_repo.mkdir()
+    (okf_prose_repo / "README.md").write_text("Uses OKF v0.3 frontmatter schema.\n", encoding="utf-8")
+    rep_prose = run_publish_audit(
+        okf_prose_repo,
+        strict=True,
+        require_allowlist=False,
+        private_fleet_path=fleet_yaml,
+    )
+    assert rep_prose.passed is True, rep_prose.findings
+
+    okf_pkg_repo = tmp_path / "okf-pkg-repo"
+    okf_pkg_repo.mkdir()
+    pkg_tok = "_".join(("tqr", "domain", "okf"))
+    (okf_pkg_repo / "README.md").write_text(f"References {pkg_tok} package.\n", encoding="utf-8")
+    rep_pkg = run_publish_audit(
+        okf_pkg_repo,
+        strict=True,
+        require_allowlist=False,
+        private_fleet_path=fleet_yaml,
+    )
+    assert rep_pkg.passed is False
+    assert any(f.rule_id == "PRIV-TOKEN" for f in rep_pkg.findings)
+
+
 def test_okf_v02_v03_stdlib_multiline_self_verify_and_calendar_dates() -> None:
     """P1-5 regression: OKF v0.2/v0.3, stdlib multi-line verified list, date normalization, 9999-99-99."""
     from datetime import UTC, date, datetime

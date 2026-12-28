@@ -366,6 +366,11 @@ def load_private_fleet_digests(private_fleet_path: Path | None) -> dict[str, str
         norm = repo_name.strip().lower()
         if not norm:
             continue
+        if norm in {"okf"}:
+            for sep in ("_", "-"):
+                for tier_tok in ("private", "domain"):
+                    digests[_sha256_token(f"tqr{sep}{tier_tok}{sep}{norm}")] = f"fleet_pack_{idx:02d}"
+            continue
         digests[_sha256_token(norm)] = f"fleet_pack_{idx:02d}"
         if "-" in norm:
             digests[_sha256_token(norm.replace("-", "_"))] = f"fleet_pack_{idx:02d}"
@@ -1586,6 +1591,11 @@ def run_publish_audit(
 
     # Standalone private quarantine hard lock (pack.toml / factory.yaml)
     quarantine_findings = _check_quarantine_lock(root)
+    is_quarantined_repo = any(
+        item.rule_id == "QUARANTINE-LOCK-001"
+        and "Private quarantine hard lock active" in item.message
+        for item in quarantine_findings
+    )
 
     # Layer 2 (Secrets/Entropy/Symlinks/Binaries) & Layer 3 (SHA-256 Private + 0-Cyrillic)
     secret_findings: list[AuditFinding] = []
@@ -1611,6 +1621,25 @@ def run_publish_audit(
     for fpath in files:
         rel = fpath.relative_to(root).as_posix()
         lower_name = fpath.name.lower()
+        if not is_quarantined_repo:
+            rel_parent_parts = tuple(p.lower() for p in Path(rel).parts[:-1])
+            is_exp_card = (
+                lower_name.startswith("exp-")
+                and lower_name.endswith(".md")
+                and len(lower_name) >= 7
+                and lower_name[4:7].isdigit()
+            )
+            if "experiences" in rel_parent_parts or is_exp_card:
+                privacy_findings.append(
+                    AuditFinding(
+                        layer="private_identifier",
+                        severity="error",
+                        rule_id="PRIV-EXP-001",
+                        path=rel,
+                        line=None,
+                        message="Experience files and experiences/ directories must always remain in private quarantined packs.",
+                    )
+                )
         if fpath.name.endswith(".env") and not fpath.name.endswith(".env.example"):
             secret_findings.append(
                 AuditFinding(

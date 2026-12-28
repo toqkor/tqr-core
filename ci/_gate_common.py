@@ -136,7 +136,7 @@ def parse_fleet_repos(fleet_yaml: Path) -> list[str]:
 def collect_ecosystem_repos(
     root: Path,
 ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]]]:
-    """Enumerate all 26 public repositories and 10 private repositories deterministically."""
+    """Enumerate all 27 public repositories and 10 private repositories deterministically."""
     packs_root = root / "tqr-packs"
     public_repos: list[tuple[str, str, Path]] = [
         ("core", "tqr-core", root / "tqr-core"),

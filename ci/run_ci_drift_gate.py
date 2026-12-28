@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Deterministic CI Drift Gate, ConformanceBench v2, and 36-Repo Firewall CLI.
+"""Deterministic CI Drift Gate, ConformanceBench v2, and 37-Repo Firewall CLI.
 
 Executes four fail-closed verification stages without mutating any repository:
 1. Genome drift verification via `tqr-genesis/scripts/compile_genome.py --check --json`.
 2. ConformanceBench v2 (`verify_conformance.py --strict --suite all`) in both
    bare-stdlib (`python -S`) and full Python modes.
 3. Five-layer `tqr.lifecycle.run_publish_audit` across all 26 public repositories
-   (PASS, 0 findings) and all 10 private quarantined repositories (hard-blocked,
+   (PASS, 0 findings) and all 11 private quarantined repositories (hard-blocked,
    clean secret/entropy layer, 0 Cyrillic findings).
 4. Live `tqr publish-audit --strict` CLI smoke checks on `tqr-core` (exit 0)
    and the primary quarantined private pack from `packs-private-fleet.factory.yaml`
@@ -19,31 +19,32 @@ import argparse
 import json
 import os
 import sys
-import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 _CI_DIR = Path(__file__).resolve().parent
 if str(_CI_DIR) not in sys.path:
     sys.path.insert(0, str(_CI_DIR))
 
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     clean_env as _shared_clean_env,
 )
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     collect_ecosystem_repos as _collect_ecosystem_repos,
 )
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     default_tqr_bin as _default_tqr_bin,
 )
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     parse_fleet_repos as _parse_fleet_repos,
 )
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     run_json_subprocess as _shared_run_json_subprocess,
 )
-from _gate_common import (  # noqa: E402
+from _gate_common import (
     umbrella_root as _default_umbrella_root,
 )
 
@@ -52,7 +53,7 @@ os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 _SUBPROCESS_TIMEOUT_SECS = 180
 _EXPECTED_PUBLIC_COUNT = 26
-_EXPECTED_PRIVATE_COUNT = 10
+_EXPECTED_PRIVATE_COUNT = 11
 
 
 def _clean_env() -> dict[str, str]:
@@ -166,7 +167,7 @@ def _run_ecosystem_publish_audit(
     *,
     require_tier0_allowlist: bool,
 ) -> dict[str, Any]:
-    """Run `tqr.lifecycle.run_publish_audit` across all 26 public and 10 private repos."""
+    """Run `tqr.lifecycle.run_publish_audit` across all 26 public and 11 private repos."""
     core_src = str((umbrella_root / "tqr-core" / "src").resolve())
     if core_src not in sys.path:
         sys.path.insert(0, core_src)
@@ -450,7 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="run_ci_drift_gate.py",
         description=(
             "Run deterministic CI Drift Gate, dual-mode ConformanceBench v2, "
-            "and 36-repository zero-leakage publication firewall checks."
+            "and 37-repository zero-leakage publication firewall checks."
         ),
     )
     parser.add_argument(
@@ -530,7 +531,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"({cb_full.get('passed_checks')}/{cb_full.get('total_checks')})"
         )
         print(
-            f"  3. Publish Firewall (36): public={pa['public_passed']}/{pa['public_total']} PASS | "
+            f"  3. Publish Firewall (37): public={pa['public_passed']}/{pa['public_total']} PASS | "
             f"private={pa['private_hard_blocked']}/{pa['private_total']} BLOCKED"
         )
         print(
