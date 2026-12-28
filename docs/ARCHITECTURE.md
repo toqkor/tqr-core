@@ -99,3 +99,18 @@ See [Competitive Research](COMPETITIVE_RESEARCH.md) for how `tqr-core` compares 
 ## When NOT to Use This Architecture
 
 Avoid splitting a codebase into a hexagonal microkernel and external packs when one developer maintains a small private utility with no public distribution target, no privacy boundary, and no multi-host IDE integration requirement.
+
+## 9. Sub-Component Interaction Matrix
+
+| Subsystem | Module Anchor | Consumes | Produces |
+| :--- | :--- | :--- | :--- |
+| Identity | `tqr.identity.BrandProfile` | `identity.toml` | Validated slug, env prefix, shim names |
+| Configuration | `tqr.config.load_config` | `config.toml`, `conf.d/*.toml`, `profiles/*.toml` | Immutable flat-XDG runtime config |
+| Plugin Registry | `tqr.sdk.registry.PackRegistry` | Entry points, `packs.lock`, `catalog.toml` | Ordered `active`/`suspended`/`ignored` packs |
+| Hook Engine | `tqr.hooks.runner` | 15 lifecycle events, `PreToolUse` envelopes | Bounded `<= 8000c` decision JSON |
+| Dual Kernel | `tqr.kernel.get_kernel` | `tqr-core-rs --serve-stdio` or `FallbackPythonKernel` | Bit-identical 12 primitives + 5 batch RPCs |
+| Vault Mounts | `tqr.vaults.service.VaultMountService` | `conf.d/vaults.toml`, `TQR_LEGACY_ROOT` | Read-only `mode=ro&immutable=1` FTS5 queries |
+| Palace Graph | `tqr.palace.graph.PalaceGraph` | `palace.tunnels/2.0` descriptors | PPR traversal, FSRS v5 schedules |
+| Control Plane | `tqr.server.app.create_app` | `control_plane.sqlite3` (WAL) | 76 FastAPI routes, 14 Workbench OS views |
+| Lifecycle | `tqr.lifecycle.transactions.TransactionEngine` | Staged `tmp-gen-NNNN/`, `wal.jsonl` | Merkle-verified atomic `os.replace()` |
+| Firewall | `tqr.lifecycle.publish_audit` | `PUBLISH_ALLOWLIST.toml`, `PUBLISH_RECEIPT.json` | 5-layer fail-closed release audit |

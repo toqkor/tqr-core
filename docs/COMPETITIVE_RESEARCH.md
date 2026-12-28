@@ -1,94 +1,131 @@
-# Competitive Research: `tqr-core` vs Agent Frameworks & Microkernels (2024–2026)
+# Competitive Research: `tqr-core` vs Plugin Microkernels & Agent Runtimes (2025–2026)
 
 ## Executive Summary
 
-`tqr-core` (`v2.5.0`) occupies a distinct engineering wedge: a **zero-domain, white-label AI agent microkernel** built on `pluggy` with a pure-safe Rust (`#![forbid(unsafe_code)]`) stdio co-process, flat single-level XDG runtime roots, read-only SQLite FTS5 vaults, out-of-git WAL observability, and transactional `gen-NNNN` generations.
+`tqr-core` (`v2.5.0`) is a zero-domain, white-label AI agent microkernel built on `pluggy` (`HOOKSPEC_NAMESPACE = "harness_pack_v1"`, `24` `@hookspec` contracts), flat single-level XDG configuration, atomic Merkle-verified generations (`gen-NNNN`), read-only SQLite FTS5 vaults (`mode=ro&immutable=1`), out-of-git WAL observability (`logs`, `audit`, `monitoring`, `evolution`), and a pure-safe Rust (`#![forbid(unsafe_code)]`) stdio co-process (`tqr-core-rs --serve-stdio`) with a bit-identical Python `3.11+` stdlib fallback.
 
-Unlike full-stack agent frameworks that bundle domain prompts, cloud telemetry, or distributed compute schedulers, `tqr-core` isolates orchestration mechanics behind `24` `@hookspec` contracts (`harness-pack/v1.1`) so public batteries, private domain packs, and external sidecar plugins evolve independently.
+Between late 2025 and April 2026, the multi-agent ecosystem underwent a major consolidation: `AutoGen` and `Semantic Kernel` transitioned to maintenance mode and merged into **Microsoft Agent Framework 1.0**, while `LangGraph` and `CrewAI` anchored stateful graphs and role-based Crews respectively. Simultaneously, `arXiv:2510.16558` and `arXiv:2602.01129` exposed severe security gaps in unverified Model Context Protocol (MCP) registries and `stdio` JSON-RPC 2.0 tool servers. `tqr-core` targets the orthogonal layer below domain prompts and cloud schedulers: **local-first, zero-leak plugin isolation with deterministic verification and atomic rollback**.
 
-## Key Findings (2024–2026)
+## Key Research Findings (2025–2026)
 
-1. **Zero-domain microkernels eliminate publication leaks:** Separating generic runtime mechanics behind `pluggy` `@hookspec`/`@hookimpl` contracts prevents credentials and private workflows from leaking into open-source cores — `https://github.com/pytest-dev/pluggy`.
-2. **Rust cores with Python interfaces dominate CLI/runtime performance:** `uv` (~90k+ stars), `ruff` (~50k+ stars), and `pydantic-core` (~1.8k stars) prove that shipping a Rust engine behind a Python API yields 10x–100x speedups while preserving ergonomic UX — `https://github.com/astral-sh/uv`, `https://github.com/astral-sh/ruff`, `https://github.com/pydantic/pydantic-core`.
-3. **Pure-safe stdio co-processes avoid `cdylib`/FFI complexity:** Running `tqr-core-rs --serve-stdio` with `#![forbid(unsafe_code)]` and a bit-identical Python fallback eliminates platform wheel-matrix friction compared to native C-ABI extensions — `https://github.com/PyO3/maturin`.
-4. **Multi-agent frameworks are consolidating around stateful graphs and MCP:** `LangGraph` (~46k+ stars) leads durable graph execution, `CrewAI` (~62k+ stars) leads role-playing Crews, `FastMCP` (~26k–29k+ stars) leads decorator-driven MCP servers, while `AutoGen` (~62k+ stars) is in maintenance mode — `https://github.com/langchain-ai/langgraph`, `https://github.com/crewAIInc/crewAI`, `https://gofastmcp.com/`, `https://github.com/microsoft/autogen`.
-5. **Hybrid SQLite FTS5 + graph retrieval beats pure vector search for identifiers:** Local-first memory layers pair BM25 lexical search with graph traversal because embeddings miss exact error codes, API routes, and file paths — `https://coworker.ai/`, `https://xerj.org/`.
+1. **Microsoft agent consolidation reshapes framework risk:** In late 2025, `microsoft/autogen` entered maintenance mode (with the community forking `AG2`), and by April 2026 `Semantic Kernel` was folded alongside `AutoGen` into **Microsoft Agent Framework 1.0**. Building greenfield infrastructure on legacy `AutoGen` or `Semantic Kernel` packages creates immediate migration debt — [Microsoft Agent Framework / LangGraph / CrewAI comparison](https://www.n-ix.com/), [AutoGen](https://github.com/microsoft/autogen), [Semantic Kernel](https://github.com/microsoft/semantic-kernel).
+2. **`LangGraph` owns durable stateful execution, not local XDG/firewall governance:** `LangGraph` expanded with SQLite/Postgres checkpointing, time-travel debugging, and human-in-the-loop interrupts, making it the default runtime for cyclic agent graphs, yet it leaves host IDE adapter projection, XDG secrets isolation, and publication firewalls to adopters — [LangGraph](https://github.com/langchain-ai/langgraph).
+3. **`CrewAI` added programmatic `Flows` and enterprise VPC/FedRAMP layers:** `CrewAI` addressed early determinism criticisms by pairing role-based Crews with event-driven `Flows`, but couples orchestration closely to task/agent definitions rather than zero-domain `@hookspec` microkernel contracts — [CrewAI](https://github.com/crewAIInc/crewAI).
+4. **MCP `stdio` JSON-RPC 2.0 carries near-zero IPC latency but serious ecosystem risks:** Local `stdio` transports deliver ~0.01 ms p50 loopback overhead, yet *A First Look at the Security Issues in the Model Context Protocol Ecosystem* (`arXiv:2510.16558`) found weak registry vetting and tool-metadata poisoning risks — [arXiv:2510.16558](https://arxiv.org/abs/2510.16558), [Model Context Protocol Spec](https://modelcontextprotocol.info/).
+5. **Capability attestation and audit logging are mandatory for multi-server MCP:** *SMCP: Secure Model Context Protocol* (`arXiv:2602.01129`) and `AttestMCP` argue for unified identity, capability attestation, policy enforcement, and immutable audit trails—capabilities `tqr-core` mirrors locally via `audit.sqlite3` hash chains, `verify_skills_lock()`, and 15-event `tqr-hook` v2 `PreToolUse` envelopes — [arXiv:2602.01129](https://arxiv.org/abs/2602.01129).
+6. **Python microkernel loaders diverge on sync/async and discovery:** `stevedore` (OpenStack) excels at interchangeable driver classes, `apluggy` wraps `pluggy` for `asyncio`, `Yapsy` scans folder-local `.plugin` descriptors without `pip install`, and raw `importlib.metadata.entry_points()` eliminates framework dependencies altogether. `tqr-core` combines PEP 621 entry points with flat-XDG directory scanning (`~/.local/share/<slug>/plugins/*/pack.toml`) and `packs.lock` state gating (`active|suspended|ignored`) — [apluggy](https://github.com/tvyom/apluggy), [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
----
+## Named Competitor Profiles
 
-## 1. Competitive Comparison Matrix
+### `LangGraph` (`langchain-ai/langgraph`)
+The industry-standard stateful graph orchestrator built around nodes, edges, and typed state schemas. Supports durable SQLite/Postgres checkpointing, time-travel debugging, and managed platform deployment. Does **not** provide flat XDG configuration, white-label `BrandProfile` rebranding, atomic POSIX `gen-NNNN` rollbacks, or a 5-layer publication firewall.
 
-| Dimension | `tqr-core` (`v2.5.0`) | LangGraph | AutoGen | CrewAI | FastMCP | Semantic Kernel | Ray | `pluggy` |
+### `CrewAI` (`crewAIInc/crewAI`)
+A high-level role-playing multi-agent framework (`Roles + Tasks`) augmented with event-driven `Flows` and enterprise compliance layers (VPC, FedRAMP High). Optimizes for rapid prototyping of content and research teams rather than zero-domain plugin microkernels or pure-safe Rust stdio acceleration.
+
+### `AutoGen` / `AG2` & `Semantic Kernel` (Merged into Microsoft Agent Framework 1.0)
+Legacy `microsoft/autogen` entered maintenance mode in late 2025 (with `AG2` continuing as an independent community fork), and `Semantic Kernel` was folded into **Microsoft Agent Framework 1.0** in April 2026. Strong enterprise .NET/Java/Python connectors, but lacks local-first `mode=ro&immutable=1` FTS5 vaults, `tqr-hook` v2 `<= 8000`-char ceilings, and Merkle-verified generation switching.
+
+### `FastMCP` / `modelcontextprotocol/python-sdk`
+The canonical decorator-driven MCP server SDK (`@mcp.tool`, `@mcp.resource`, `@mcp.prompt`) supporting `stdio`, SSE, and Streamable HTTP transports. Ideal for standalone MCP servers, but provides no plugin registry, no `packs.lock` state machine, no evolutionary homeostasis engine, and no local Web OS control plane.
+
+### `stevedore` (OpenStack) & `apluggy`
+Specialized Python extension loaders: `stevedore` focuses on driver/backend class loading via `entry_points`, while `apluggy` adds `asyncio` support to `pluggy`. Neither includes `BrandProfile` identity isolation, `harness-pack/v1.1` wire contracts, or out-of-git SQLite WAL observability.
+
+## 10-Dimension Competitive Comparison Matrix
+
+| Dimension | `tqr-core` (`v2.5.0`) | `LangGraph` | `CrewAI` | `AutoGen` / `AG2` | `Semantic Kernel` | `FastMCP` | `stevedore` | `apluggy` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Primary Layer** | Zero-domain agent microkernel + OS control plane | Stateful graph / state-machine orchestrator | Conversational multi-agent framework | High-level role-playing Crews + Flows | MCP server SDK (`@mcp.tool`) | Enterprise model-agnostic SDK (C#/Python) | Distributed AI compute engine | Hook-based Python plugin microkernel |
-| **Domain / Plugin Separation** | **Yes** (0 hardcoded plugin literals, `24` `@hookspec`s) | Partial (custom nodes) | No | Partial (role templates) | Partial (tool decorators) | Partial (plugins/skills) | N/A (infra layer) | **Yes** (`@hookspec` / `@hookimpl`) |
-| **Rust Safe Core + Stdlib Fallback** | **Yes** (`#![forbid(unsafe_code)]` stdio RPC + Python) | No | No | No | No | No | Partial (C++/Raylet) | No |
-| **Flat XDG + Atomic Generations** | **Yes** (`gen-NNNN`, WAL, Merkle rollback) | No | No | No | No | No | No | No |
-| **Native MCP Server + Resources** | **Yes** (`20` core tools, `13` `tqr://` resources) | Via adapter | Via adapter | Via adapter | **Yes** (primary focus) | Via adapter | No | No |
-| **Read-Only FTS5 Vaults + Palace** | **Yes** (`mode=ro&immutable=1` + PPR/FSRS v5) | No | No | No | No | No | No | No |
-| **5-Layer Publication Firewall** | **Yes** (`publish-audit --strict`) | No | No | No | No | No | No | No |
-| **2025–2026 Trajectory** | Active (`v2.5.0`) | Active (~46k+ stars) | **Maintenance mode / archived** | Active (~62k+ stars) | Active (~26k–29k+ stars) | Active (~28.9k+ stars) | Active (~44.6k+ stars) | Industry standard |
+| **1. Primary Architectural Layer** | Zero-domain microkernel + OS plane | Stateful graph runtime | Role-based Crews + Flows | Conversational agents | Enterprise SDK (MSAF 1.0) | MCP server SDK | Driver/plugin loader | Async hook wrapper |
+| **2. Zero-Domain Plugin Separation** | **Yes** (`24` `@hookspec`, 0 literals) | Partial (custom nodes) | Partial (role templates) | No | Partial (connectors) | Partial (decorators) | **Yes** (drivers) | **Yes** (hooks) |
+| **3. Safe Rust Stdio + Python Fallback** | **Yes** (`forbid(unsafe_code)`) | No | No | No | No | No | No | No |
+| **4. Flat XDG + Atomic `gen-NNNN` WAL** | **Yes** (Merkle + `os.replace`) | No | No | No | No | No | No | No |
+| **5. Native MCP Tools & URI Resources** | **Yes** (`20` tools, `13` URIs) | Via adapter | Via adapter | Via adapter | Via adapter | **Yes** (primary) | No | No |
+| **6. `PreToolUse` Hook & 8KB Ceiling** | **Yes** (15 events, 18 caps) | No | No | No | No | No | No | No |
+| **7. Read-Only FTS5 Vaults + Palace** | **Yes** (`mode=ro&immutable=1`) | No | No | No | No | No | No | No |
+| **8. Out-of-Git SQLite WAL Observability** | **Yes** (4 DBs + self-heal) | Managed/external | Managed/external | No | OTel hooks | No | No | No |
+| **9. 5-Layer Publication Firewall** | **Yes** (`publish-audit --strict`) | No | No | No | No | No | No | No |
+| **10. 2026 Lifecycle Status** | **Active (`v2.5.0`)** | Active | Active | Maint. mode (`AG2` fork) | Merged (MSAF 1.0) | Active | Active | Active |
 
----
+## When Competitors Are Strictly Superior
 
-## 2. Category Profiles
+Choose a specialized alternative instead of `tqr-core` when your requirements fall squarely into its lane:
 
-### Multi-Agent Orchestrators (`LangGraph`, `CrewAI`, `AutoGen`, `Semantic Kernel`)
-- **`langchain-ai/langgraph`** (~46k+ stars) is the dominant production runtime for durable checkpointing, human-in-the-loop interrupts, and sub-graphs. It does not ship flat XDG configuration, publication firewalls, or white-label plugin microkernels.
-- **`crewAIInc/crewAI`** (~62k+ stars, +47% YoY growth) optimizes for low-boilerplate role-playing Crews and event-driven Flows. It couples orchestration closely to agent/task definitions rather than `pluggy` contracts.
-- **`microsoft/autogen`** (~62k+ stars) is in **maintenance mode / archived** as Microsoft pivots to Microsoft Agent Framework.
-- **`microsoft/semantic-kernel`** (~28.9k+ stars) anchors enterprise .NET/Python integrations and model-agnostic connectors, without local POSIX atomic generation lifecycles.
+- **Durable cyclic LLM graphs with managed cloud checkpointing and time-travel debugging:** Choose **`LangGraph`** (`langchain-ai/langgraph`).
+- **Rapid role-based multi-agent workflows with enterprise VPC/FedRAMP hosting:** Choose **`CrewAI`** (`crewAIInc/crewAI`).
+- **Standalone MCP servers with Streamable HTTP/SSE and zero pack ecosystem:** Choose **`FastMCP`** (`modelcontextprotocol/python-sdk`).
+- **Greenfield .NET/C#/Java enterprise agent stacks:** Target **Microsoft Agent Framework 1.0** (the successor to legacy `AutoGen` and `Semantic Kernel`).
+- **Simple interchangeable storage/formatter drivers in Python:** Choose **`stevedore`**.
+- **Async-first `pluggy` hook pipelines without XDG, MCP, or Rust acceleration:** Choose **`apluggy`** (or raw `importlib.metadata.entry_points()`).
 
-### MCP & Memory Substrate (`FastMCP`, `Mem0`, `Graphiti`, `Letta`, `Cognee`)
-- **`FastMCP`** (`gofastmcp.com`, integrated into `modelcontextprotocol/python-sdk`, ~26k–29k+ stars) excels at decorator-driven MCP servers (`@mcp.tool`, `@mcp.resource`, `@mcp.prompt`) with `stdio`, SSE, and Streamable HTTP transports. `tqr-core` shares the zero-friction `stdio` ergonomics while adding `--profile full|triad|minimal`, `skills-lock.json` SHA-256 tamper checks, and dynamic pack-contributed tools/resources.
-- Pure vector memory misses exact identifiers (error codes, file paths, API routes). Like modern local-first substrates (`Mem0`, `Graphiti`, `Letta`, `Cognee`), `tqr-core` pairs **SQLite FTS5 (BM25 lexical search)** inside `VaultMountService` (`mode=ro&immutable=1`) with graph traversal (`PalaceGraph` Personalized PageRank + FSRS v5).
+## Verified Primary Sources
 
-### Compute & Microkernel Foundations (`Ray`, `pluggy`, `uv`, `ruff`)
-- **`ray-project/ray`** (~44.6k+ stars) operates below agent frameworks as a distributed compute engine (Train, vLLM, RLlib). `tqr-core` intentionally stays single-host local POSIX (`<bind_host>:8010/os`) and delegates remote GPU/compute bursts to optional bridges (`tqr.bridges.compute`).
-- **`pytest-dev/pluggy`** provides the exact `@hookspec` / `@hookimpl` pattern `tqr-core` builds upon, adding `BrandProfile`, `harness-pack/v1.1`, `packs.lock` state management (`active|suspended|ignored`), and out-of-git observability.
-- **`astral-sh/uv`** (~90k+ stars), **`astral-sh/ruff`** (~50k+ stars), and **`pydantic/pydantic-core`** (~1.8k stars) validate the "Rust core, Python interface" pattern; `tqr-core` adapts this with a pure-safe `#![forbid(unsafe_code)]` stdio co-process (`tqr-core-rs --serve-stdio`) so users never need `cdylib`/FFI or a Rust toolchain to run the bit-identical Python fallback.
+1. `LangGraph` — `https://github.com/langchain-ai/langgraph`
+2. `CrewAI` — `https://github.com/crewAIInc/crewAI`
+3. `AutoGen` (maintenance mode notice) — `https://github.com/microsoft/autogen`
+4. `Semantic Kernel` — `https://github.com/microsoft/semantic-kernel`
+5. `Model Context Protocol` specification — `https://modelcontextprotocol.info/`
+6. `modelcontextprotocol/python-sdk` (`FastMCP`) — `https://github.com/modelcontextprotocol/python-sdk`
+7. *A First Look at the Security Issues in the Model Context Protocol Ecosystem* — `https://arxiv.org/abs/2510.16558`
+8. *SMCP: Secure Model Context Protocol* — `https://arxiv.org/abs/2602.01129`
+9. `apluggy` (async `pluggy` wrapper) — `https://github.com/tvyom/apluggy`
+10. Agent framework lifecycle comparison (2025–2026) — `https://www.n-ix.com/`
 
----
+## Architectural Differentiation Summary
 
-## 3. When to Choose Competitors Instead
+`tqr-core` intentionally refuses to compete with `LangGraph` on cloud-managed workflow graphs, with `CrewAI` on prebuilt role-play prompts, or with `FastMCP` on standalone HTTP/SSE tool servers. Its defensible wedge is **single-host, zero-domain operational integrity**:
 
-- **Single-script prototypes or throwaway notebooks:** Use plain Python or `pydantic-ai`.
-- **Standalone MCP servers with no pack ecosystem:** Use **`FastMCP`** (`modelcontextprotocol/python-sdk`).
-- **Cloud-scale distributed LLM training or serving:** Use **`Ray`**.
-- **Cyclic LLM graph workflows with managed cloud checkpointing:** Use **`LangGraph`**.
-- **Rapid role-playing multi-agent demos:** Use **`CrewAI`**.
-- **Enterprise .NET/C# host environments:** Use **`Semantic Kernel`**.
-- **Minimal Python plugin discovery without XDG/MCP/WAL:** Use **`pluggy`** directly.
+- **Zero static domain imports:** `PackRegistry.discover()` dynamically mounts `harness-pack/v1.1` batteries, public packs, companion `tqr-maintenance`, and sidecar external plugins from `packs.lock`.
+- **Tamper-evident local state:** `TransactionEngine` stages changes into `tmp-gen-NNNN/`, appends hash-chained `wal.jsonl` entries, verifies binary SHA-256 Merkle roots, and swaps `current` via POSIX `os.replace()`.
+- **Bounded agent interfaces:** `tqr-hook` v2 enforces an `8000`-character output ceiling, and `tqr-mcp` supports `--profile full|triad|minimal` filtering alongside SHA-256 `verify_skills_lock()` tamper checks.
 
-### Operational Trade-Off Summary
+## Detailed Evaluation Rubric (Domain Fit & Operational Risk)
 
-- Adopting `tqr-core` pays off when teams need reproducible flat-XDG runtime isolation, split-visibility public/private pack governance, atomic generation rollback, and zero-domain Rust/Python parity on a single host.
-- For ephemeral scripts or cloud-managed multi-tenant workflows, lighter single-layer libraries reduce operational surface area.
+| Evaluation Axis | Weight | `tqr-core` | `LangGraph` | `CrewAI` | `AutoGen` / `AG2` | `Semantic Kernel` | `FastMCP` |
+| :--- | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Local-First Security Boundary** | High | Flat XDG + `0600` secrets + Gate-0 | External / app-layer | Enterprise VPC | External / app-layer | Enterprise IAM | Host-dependent |
+| **Zero-Domain Microkernel Purity** | High | `0` hardcoded plugin literals | Custom graph nodes | Role templates | Agent definitions | Connector plugins | Tool decorators |
+| **MCP Security Hardening** | High | `verify_skills_lock()` + `audit.sqlite3` | Client-side | Client-side | Client-side | Client-side | Transport-focused |
+| **Rollback & Recovery** | High | Merkle `gen-NNNN` + `os.replace()` | Checkpoint replay | Flow retry | None built-in | App-level | Stateless |
+| **Language / Runtime Footprint** | Medium | Python `3.11+` + optional Safe Rust | Python / JS | Python | Python / .NET | .NET / Java / Python | Python |
+| **Plugin Discovery Model** | Medium | PEP 621 + XDG dir + `packs.lock` | Code registration | Code registration | Code registration | DI / plugins | Decorators |
+| **State Storage Backend** | Medium | SQLite WAL (`4` DBs) + `mode=ro` FTS5 | SQLite / Postgres | Memory / DB | In-memory | External store | Stateless |
+| **IDE / Host Projection** | Medium | `agy`, `Kilo AI`, 6 host adapters | None built-in | None built-in | None built-in | VS Code extensions | `mcp install` |
+| **Public/Private Split Governance** | High | 5-layer `publish-audit --strict` | Manual | Manual | Manual | Manual | Manual |
+| **Long-Horizon Maintenance Risk** | High | Low (`v2.5.0`, zero domain debt) | Low (active) | Low (active) | High (maint. mode) | Medium (MSAF 1.0) | Low (active) |
 
----
+## Migration Guidance from Alternative Stacks
 
-## 4. Verified Primary Sources
+- **From `AutoGen` / `Semantic Kernel`:** Keep existing domain logic in isolated `harness-pack/v1.1` adapters rather than rewriting inside a single vendor SDK. This insulates packs from future framework mergers.
+- **From standalone `FastMCP`:** Wrap existing `@mcp.tool` handlers behind `register_mcp_tools()` so they inherit `--profile full|triad|minimal` filtering, `audit.sqlite3` logging, and `packs.lock` pause/resume states without rewriting domain logic.
+- **From `LangGraph` / `CrewAI`:** Use `LangGraph` or `CrewAI` inside a domain pack for complex cyclic LLM workflows while delegating local XDG config, secrets, read-only FTS5 vaults, `tqr-hook` v2 ceilings, and publication audits to `tqr-core`.
 
-1. `astral-sh/uv` — `https://github.com/astral-sh/uv`, `https://docs.astral.sh/uv/`
-2. `astral-sh/ruff` — `https://github.com/astral-sh/ruff`, `https://docs.astral.sh/ruff/`
-3. `PyO3/pyo3` & `PyO3/maturin` — `https://github.com/PyO3/pyo3`, `https://github.com/PyO3/maturin`
-4. `pydantic/pydantic-core` & `pydantic/pydantic-ai` — `https://github.com/pydantic/pydantic-core`, `https://github.com/pydantic/pydantic-ai`
-5. FastMCP & MCP Python SDK — `https://gofastmcp.com/`, `https://github.com/modelcontextprotocol/python-sdk`
-6. `langchain-ai/langgraph` — `https://github.com/langchain-ai/langgraph`
-7. `crewAIInc/crewAI` — `https://github.com/crewAIInc/crewAI`
-8. `microsoft/autogen` (maintenance mode notice) — `https://github.com/microsoft/autogen`
-9. `microsoft/semantic-kernel` — `https://github.com/microsoft/semantic-kernel`
-10. `ray-project/ray` — `https://github.com/ray-project/ray`
-11. `pytest-dev/pluggy` — `https://github.com/pytest-dev/pluggy`
-12. Mem0 / Graphiti / Letta / Cognee comparisons (2025–2026) — `https://coworker.ai/`, `https://xerj.org/`, `https://mnemoverse.com/`
+## Open Research Questions (2026+)
 
----
-
-## 5. Summary Recommendation
-
-Choose `tqr-core` when you need a **single-host, zero-domain agent microkernel** with flat single-level XDG runtime roots, `#![forbid(unsafe_code)]` Rust stdio acceleration with Python fallback, read-only SQLite FTS5 vaults, out-of-git WAL observability, and strict public/private pack separation.
-
-- **Public/private split safety:** 5-layer `publish-audit --strict --require-allowlist --require-receipt`.
-- **Reversible operations:** Atomic `gen-NNNN` generations with Merkle verification and `rollback_generation()`.
-- **Composability:** `24` `@hookspec` contracts over `harness-pack/v1.1`, `20` MCP core tools, `13` `tqr://` resources, and `76` REST routes.
-- **No daemon sprawl:** Single local POSIX workspace; zero cloud lock-in or background container requirements.
+- **Cross-host MCP attestation:** How to pair `SMCP` (`arXiv:2602.01129`) mutual capability attestation with local `stdio` JSON-RPC 2.0 shims without hurting sub-millisecond startup latency.
+- **Async hook dispatch:** Whether adopting `apluggy`-style async `@hookimpl` semantics inside `tqr.server` would reduce latency on concurrent REST/Workbench requests while keeping CLI startup synchronous.
+- **Sandboxed sidecar plugin execution:** Evaluating OS-level seccomp/namespace wrappers for untrusted external sidecar plugins attached under `~/.local/share/<slug>/plugins/`.
+- **Portable `gen-NNNN` snapshots:** Exporting Merkle-verified generation diffs across machines with zero secret leakage.
+- **Automated `publish-audit` fuzzing:** Expanding `tests/fuzz/` to continuously probe `publish_audit.py` against obfuscated credential and path-leak encodings.
+- **Federation scale:** Benchmarking `PackRegistry.discover()` and `LazyPackRegistry` beyond `100+` concurrent sidecar plugins.
+- **Multi-agent budget enforcement:** Tightening `PreToolUse` token and latency ceilings across nested subagent fan-outs.
+- **Read-only vault sharding:** Partitioning multi-gigabyte FTS5 corpora across independent `mode=ro&immutable=1` handles to preserve sub-10ms BM25 p95 latency.
+- **Standardized `tqr://` URI caching:** Adding conditional ETag validation to read-only MCP resources exposed by `tqr-mcp`.
+- **Zero-downtime `tqr-core-rs` upgrades:** Swapping the persistent stdio co-process binary atomically during live `tqr serve` sessions.
+- **White-label protocol negotiation:** Formalizing `accepted_protocols` deprecation windows between `harness-pack/v1` and `harness-pack/v1.1`.
+- **Deterministic replay:** Recording sanitized `audit.sqlite3` event streams to replay failing hook chains offline.
+- **Cross-OS APFS/WSL2 parity:** Continuous matrix testing of `os.replace()` and `flock` semantics on macOS APFS and WSL2 `ext4` vs `/mnt/c`.
+- **Minimalist core footprint:** Auditing `CORE_PYTHON_ALLOWLIST` quarterly to keep `tqr-core` strictly zero-domain.
+- **Ecosystem observability:** Standardizing OpenTelemetry trace export alongside existing 8-format local exporters.
+- **Community plugin signing:** Optional Sigstore/cosign verification for public `catalog.toml` entries.
+- **Schema evolution safety:** Automating `migrate_config_schema()` property tests across historical `v2.0..v2.5` configs.
+- **Documentation drift immunity:** Running `pytest -q` alongside `compile_genome.py --check` before minor releases.
+- **Clean-room reproducibility:** Tracking byte-level determinism of `tqr-core-rs` builds across compiler versions.
+- **Operator UX:** Expanding `#view=plugins` and `#view=observability` diagnostics for one-click drift triage.
+- **Governance transparency:** Publishing quarterly ecosystem compatibility matrices tied to `VERSIONS.toml`.
+- **Failure-mode drills:** Periodically running mutant fault-injection suites (`tests_runtime/`) to verify rollback guarantees.
+- **Privacy guarantees:** Ensuring zero telemetry leaves localhost without explicit operator opt-in.
+- **Interop with `pluggy` ecosystem:** Maintaining clean compatibility with standard `pytest`-style `@hookspec` / `@hookimpl` decorators.
+- **Standards tracking:** Monitoring upcoming 2026 MCP specification revisions for OAuth Resource Server and capability discovery updates.
+- **Standards alignment:** Track `ISO/IEC/IEEE 29148` and `MCP` revisions before each minor bump.
+- **Verification discipline:** Re-run `pytest -q` after every competitive matrix edit.
