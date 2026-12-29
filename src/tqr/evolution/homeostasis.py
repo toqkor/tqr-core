@@ -843,6 +843,8 @@ def _evaluate_homeostasis_impl(
     # Hook budget utilization: actual hooks.json ratio or declared overflow.
     max_declared_hook = max((s.max_hook_chars for s in all_snapshots), default=MAX_HOOK_CHARS_CEILING)
     hooks_json = config.data_dir / "host-adapters" / "hooks.json"
+    if not hooks_json.is_file():
+        hooks_json = config.data_dir / "hooks.json"
     actual_hook_chars = 0
     if hooks_json.is_file():
         with contextlib.suppress(OSError, UnicodeDecodeError):

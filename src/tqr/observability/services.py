@@ -393,7 +393,8 @@ class ServiceSupervisor:
             errors.append(
                 f"max_hook_chars={self.config.max_hook_chars} exceeds {DEFAULT_MAX_HOOK_CHARS}"
             )
-        hooks_json = self.config.data_dir / "host-adapters" / "hooks.json"
+        legacy_hooks = self.config.data_dir / "host-adapters" / "hooks.json"
+        hooks_json = legacy_hooks if legacy_hooks.is_file() else (self.config.data_dir / "hooks.json")
         if hooks_json.is_file():
             try:
                 raw_text = hooks_json.read_text(encoding="utf-8")
@@ -704,10 +705,27 @@ class ServiceSupervisor:
             if isinstance(h, str) and str(h).strip() in _CORE_MANAGED_ADAPTERS
         ]
         adapters_root = self.config.data_dir / "host-adapters"
+        slug = self.config.identity.slug
+        staged_candidates: dict[str, tuple[Path, ...]] = {
+            "antigravity": (
+                adapters_root / "agy-plugin" / slug,
+                adapters_root / ".gemini" / "config" / "plugins" / slug,
+            ),
+            "kilo": (adapters_root / ".kilocode",),
+            "claude-code": (adapters_root / ".claude",),
+            "cursor": (adapters_root / ".cursor",),
+            "windsurf": (adapters_root / ".windsurf",),
+            "codex": (adapters_root / ".codex",),
+        }
         results: list[dict[str, Any]] = []
         for adapter in enabled_hosts:
             t0 = time.perf_counter()
-            adapter_dir = adapters_root / adapter
+            legacy_dir = adapters_root / adapter
+            if legacy_dir.is_dir():
+                adapter_dir = legacy_dir
+            else:
+                candidates = staged_candidates.get(adapter, (legacy_dir,))
+                adapter_dir = next((p for p in candidates if p.is_dir()), candidates[0])
             errors: list[str] = []
             projected = adapter_dir.is_dir()
             if projected:

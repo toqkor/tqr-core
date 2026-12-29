@@ -1405,6 +1405,44 @@ class TestAllFourSurfacesIntegration(unittest.TestCase):
             self.assertEqual(r_follow.status_code, 200)
             self.assertIn("event: ready", r_follow.text)
 
+    def test_probe_canonical_hooks_json_and_staged_host_adapters(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tqr-probe-staged-") as td:
+            root = Path(td)
+            _cfg_dir, cfg = _make_workspace(root / "ws")
+            cfg.raw.setdefault("host_adapters", {})["enabled"] = ["antigravity", "cursor"]
+
+            # Canonical hooks.json at data_dir / "hooks.json"
+            (cfg.data_dir / "hooks.json").write_text('{"hooks": []}\n', encoding="utf-8")
+
+            # Staged adapter bundles under data_dir / "host-adapters"
+            agy_dir = cfg.data_dir / "host-adapters" / "agy-plugin" / cfg.identity.slug
+            agy_dir.mkdir(parents=True, exist_ok=True)
+            (agy_dir / "plugin.json").write_text('{"name": "tqr"}\n', encoding="utf-8")
+
+            cursor_dir = cfg.data_dir / "host-adapters" / ".cursor"
+            cursor_dir.mkdir(parents=True, exist_ok=True)
+            (cursor_dir / "mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+
+            sup = ServiceSupervisor(cfg, PackRegistry(config=cfg), probe_network=False)
+
+            hook_probe = sup._probe_core_hook_runner()
+            self.assertEqual(hook_probe["state"], "active")
+            self.assertTrue(hook_probe["healthy"])
+            self.assertTrue(hook_probe["details"]["hooks_json_present"])
+            self.assertEqual(hook_probe["endpoint_or_path"], str(cfg.data_dir / "hooks.json"))
+
+            host_probes = {p["service_id"]: p for p in sup._probe_host_adapter_services()}
+            for sid, expected_dir in (
+                ("host:antigravity", agy_dir),
+                ("host:cursor", cursor_dir),
+            ):
+                self.assertIn(sid, host_probes)
+                probe = host_probes[sid]
+                self.assertEqual(probe["state"], "active")
+                self.assertTrue(probe["healthy"])
+                self.assertTrue(probe["details"]["projected"])
+                self.assertEqual(probe["endpoint_or_path"], str(expected_dir))
+
 
 if __name__ == "__main__":
     unittest.main()
