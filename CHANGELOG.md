@@ -4,7 +4,7 @@ This file records human-facing release milestones for `tqr-core` starting from t
 
 Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). Machine-level audit logs stay in generation state files, because operators need scannable release summaries here rather than raw commit dumps.
 
-## [Unreleased]
+## [2.5.1] - 2026-12-30
 
 ### Added
 
@@ -21,6 +21,7 @@ Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`,
 
 ### Fixed
 
+* **Private Bridge Quarantine Inference & Attached Sidecar Probe (`tqr.bridges.siblings`):** Added registry-aware and `/packs/private/<slug>/` path-based private tier detection in `_infer_caller_pack_and_tier()`, and added `plugin_metadata.json` `import_root` discovery in `probe_sibling_bridges()` and `_load_sibling_module()`.
 * **Recursive Homeostasis Probe & Repeated AST Genotype Scans (`tqr.evolution.{homeostasis,genetics}`):** Added a thread-local re-entrancy guard in `evaluate_homeostasis()` to stop recursive 2x self-calls during `check_all_services()` and added `(resolved_dir, max_mtime_ns, file_count, total_size)` caching in `extract_pack_genotype()` and `extract_core_genotype()` (`14.88s -> 2.44s cold / 1.16s warm`, `6.1x / 12.9x` faster).
 
 ## [2.5.0] - 2026-12-28

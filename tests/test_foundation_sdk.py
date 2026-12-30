@@ -201,7 +201,7 @@ def _write_minimal_valid_config_dir(base_dir: Path, slug: str = "tqr") -> Path:
 
 
 def test_package_lazy_exports_and_version() -> None:
-    assert tqr.__version__ == "2.5.0"
+    assert tqr.__version__ == "2.5.1"
     assert tqr.BrandProfile is BrandProfile
     assert tqr.TqrConfig is TqrConfig
     assert tqr.PackInfo is PackInfo
@@ -1075,3 +1075,87 @@ def test_private_quarantined_battery_lifecycle_and_profile_suppression(tmp_path:
         prof_names = [p.name for p in reg_prof.list_packs()]
         assert "battery-sdd" in prof_names
         assert "battery-internal-ops" not in prof_names
+
+
+def test_sibling_bridge_private_path_inference_and_sidecar_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from tqr.bridges.siblings import (
+        _load_sibling_module,
+        probe_sibling_bridges,
+        register_sibling_bridge,
+    )
+
+    cfg_dir = _write_minimal_valid_config_dir(tmp_path, slug="tqr")
+    cfg = load_config(config_dir=cfg_dir)
+
+    priv_pack_dir = tmp_path / "packs" / "private" / "custom-domain"
+    priv_pack_dir.mkdir(parents=True)
+    (priv_pack_dir / "pack.toml").write_text(
+        '\n'.join(
+            [
+                'pack_protocol = "harness-pack/v1.1"',
+                'name = "custom-domain"',
+                'version = "1.0.0"',
+                'tier = "private"',
+                'private_quarantined = true',
+                'allow_public_release = false',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    reg = PackRegistry(cfg)
+    priv_info = load_pack_manifest(priv_pack_dir / "pack.toml")
+    reg._packs["custom-domain"] = priv_info
+
+    spec_dict = register_sibling_bridge(
+        "custom_bridge",
+        "custom_mod",
+        pack="custom-domain",
+        registry=reg,
+    )
+    assert spec_dict["alias"] == "custom_bridge"
+    assert reg._dynamic_bridges["custom_bridge"].tier == "private"
+
+    sidecar_src = tmp_path / "sidecar_src"
+    (sidecar_src / "custom_mod").mkdir(parents=True)
+    (sidecar_src / "custom_mod" / "__init__.py").write_text(
+        '__version__ = "9.9.9"\n', encoding="utf-8"
+    )
+    custom_meta_dir = cfg.plugins_dir / "custom-mod"
+    custom_meta_dir.mkdir(parents=True, exist_ok=True)
+    (custom_meta_dir / "plugin_metadata.json").write_text(
+        json.dumps(
+            {
+                "plugin_id": "custom-mod",
+                "version": "9.9.9",
+                "import_root": str(sidecar_src),
+            }
+        ),
+        encoding="utf-8",
+    )
+    probed_custom = probe_sibling_bridges(config=cfg, registry=reg)
+    assert probed_custom["custom_bridge"]["installed"] is True
+    assert probed_custom["custom_bridge"]["mode"] == "sibling"
+    assert probed_custom["custom_bridge"]["version"] == "9.9.9"
+    loaded_mode, loaded_mod = _load_sibling_module(
+        "custom_bridge", config=cfg, registry=reg
+    )
+    assert loaded_mode == "sibling"
+    assert getattr(loaded_mod, "__version__", None) == "9.9.9"
+
+    (sidecar_src / "rostra").mkdir(parents=True)
+    (sidecar_src / "rostra" / "__init__.py").write_text('__version__ = "9.9.9"\n', encoding="utf-8")
+    meta_dir = cfg.plugins_dir / "rostra"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    (meta_dir / "plugin_metadata.json").write_text(
+        json.dumps({"plugin_id": "rostra", "version": "9.9.9", "import_root": str(sidecar_src)}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("tqr.bridges.siblings._safe_find_spec", lambda _name: None)
+    probed = probe_sibling_bridges(config=cfg)
+    assert probed["rostra"]["installed"] is True
+    assert probed["rostra"]["mode"] == "sibling"
+    assert probed["rostra"]["version"] == "9.9.9"

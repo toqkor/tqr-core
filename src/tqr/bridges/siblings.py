@@ -12,8 +12,10 @@ import importlib
 import importlib.metadata
 import importlib.util
 import inspect
+import json
 import os
 import re
+import sys
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -45,6 +47,7 @@ _PASSIVE_RE = re.compile(
 )
 _DUP_WORD_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
 _DOUBLE_SPACE_RE = re.compile(r"(?<=\S)  +(?=\S)")
+_PRIVATE_PATH_RE = re.compile(r"/(?:[A-Za-z0-9_-]+-)?packs/private/([A-Za-z0-9_-]+)/")
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +179,15 @@ _DYNAMIC_BRIDGES: dict[str, SiblingBridgeSpec] = {}
 def _infer_caller_pack_and_tier(
     explicit_tier: str | None,
     explicit_pack: str,
+    registry: PackRegistry | None = None,
 ) -> tuple[str, str]:
     pack_name = explicit_pack.strip()
     if explicit_tier is not None and explicit_tier.strip():
         return pack_name, explicit_tier.strip().lower()
+    if registry is not None and pack_name:
+        pinfo = registry.get_pack(pack_name)
+        if pinfo is not None and (pinfo.tier == "private" or pinfo.private_quarantined):
+            return pack_name, "private"
     frame = inspect.currentframe()
     try:
         cur = frame.f_back if frame is not None else None
@@ -191,6 +199,12 @@ def _infer_caller_pack_and_tier(
                     parts = mod_name.split(".", 1)[0].split("_private_", 1)
                     if len(parts) == 2 and parts[1]:
                         pack_name = parts[1].replace("_", "-")
+                return pack_name, "private"
+            mod_file = str(cur.f_globals.get("__file__", "")).replace("\\", "/")
+            pm = _PRIVATE_PATH_RE.search(mod_file)
+            if pm is not None:
+                if not pack_name:
+                    pack_name = pm.group(1).replace("_", "-")
                 return pack_name, "private"
             cur = cur.f_back
             depth += 1
@@ -217,7 +231,7 @@ def register_sibling_bridge(
         raise ValueError("Bridge alias must be non-empty.")
     if not clean_mod:
         raise ValueError("Bridge module_name must be non-empty.")
-    resolved_pack, resolved_tier = _infer_caller_pack_and_tier(tier, pack)
+    resolved_pack, resolved_tier = _infer_caller_pack_and_tier(tier, pack, registry=registry)
     spec = SiblingBridgeSpec(
         alias=clean_alias,
         module_name=clean_mod,
@@ -295,6 +309,46 @@ def _safe_dist_version(dist_name: str, module_name: str) -> str | None:
     return None
 
 
+def _resolve_sidecar_module_entry(
+    spec: SiblingBridgeSpec,
+    *,
+    config: TqrConfig | None = None,
+    registry: PackRegistry | None = None,
+) -> tuple[Path | None, str | None]:
+    if getattr(sys.flags, "no_site", 0):
+        return None, None
+    eff_cfg = config if config is not None else (registry.config if registry is not None else None)
+    if eff_cfg is None:
+        return None, None
+    plugins_dir = getattr(eff_cfg, "plugins_dir", None)
+    if not isinstance(plugins_dir, Path) or not plugins_dir.is_dir():
+        return None, None
+    for cand in dict.fromkeys(
+        (spec.dist_name, spec.alias.replace("_", "-"), spec.module_name.replace("_", "-"))
+    ):
+        meta_file = plugins_dir / cand / "plugin_metadata.json"
+        if not meta_file.is_file():
+            continue
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(meta, Mapping):
+            continue
+        raw_root = str(meta.get("import_root") or "").strip()
+        if not raw_root:
+            continue
+        imp_root = Path(raw_root)
+        pkg_init = imp_root / spec.module_name / "__init__.py"
+        mod_py = imp_root / f"{spec.module_name}.py"
+        ver = str(meta.get("version") or "").strip() or None
+        if pkg_init.is_file():
+            return pkg_init, ver
+        if mod_py.is_file():
+            return mod_py, ver
+    return None, None
+
+
 def _load_sibling_module(
     alias: str,
     *,
@@ -308,13 +362,28 @@ def _load_sibling_module(
     spec = specs.get(alias)
     if spec is None:
         return "fallback", None
-    if _safe_find_spec(spec.module_name) is None:
-        return "fallback", None
-    try:
-        mod = importlib.import_module(spec.module_name)
-        return "sibling", mod
-    except Exception:
-        return "fallback", None
+    if _safe_find_spec(spec.module_name) is not None:
+        try:
+            mod = importlib.import_module(spec.module_name)
+            return "sibling", mod
+        except Exception:
+            return "fallback", None
+    entry_path, _ = _resolve_sidecar_module_entry(spec, config=config, registry=registry)
+    if entry_path is not None:
+        try:
+            sub_locs = [str(entry_path.parent)] if entry_path.name == "__init__.py" else None
+            mod_spec = importlib.util.spec_from_file_location(
+                spec.module_name,
+                entry_path,
+                submodule_search_locations=sub_locs,
+            )
+            if mod_spec is not None and mod_spec.loader is not None:
+                mod = importlib.util.module_from_spec(mod_spec)
+                mod_spec.loader.exec_module(mod)
+                return "sibling", mod
+        except Exception:
+            return "fallback", None
+    return "fallback", None
 
 
 def probe_sibling_bridges(
@@ -327,8 +396,19 @@ def probe_sibling_bridges(
     disable_siblings = force_fallback or _force_stdlib_env()
     statuses: dict[str, dict[str, Any]] = {}
     for spec in list_registered_bridges(registry=registry, config=config):
-        installed = False if disable_siblings else (_safe_find_spec(spec.module_name) is not None)
-        version = _safe_dist_version(spec.dist_name, spec.module_name) if installed else None
+        installed = False
+        version: str | None = None
+        if not disable_siblings:
+            if _safe_find_spec(spec.module_name) is not None:
+                installed = True
+                version = _safe_dist_version(spec.dist_name, spec.module_name)
+            else:
+                entry_path, sidecar_ver = _resolve_sidecar_module_entry(
+                    spec, config=config, registry=registry
+                )
+                if entry_path is not None:
+                    installed = True
+                    version = sidecar_ver
         status = SiblingBridgeStatus(
             alias=spec.alias,
             module_name=spec.module_name,

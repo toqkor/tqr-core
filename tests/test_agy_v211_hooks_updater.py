@@ -253,7 +253,7 @@ def test_agy_v211_plugin_projection_normalization_caps_and_host_spec(tmp_path: P
         "license": "MIT",
         "logo": "assets/logo.svg",
         "name": "tqr",
-        "version": "2.5.0",
+        "version": "2.5.1",
     }
     logo = staged / "assets" / "logo.svg"
     assert logo.is_file()
