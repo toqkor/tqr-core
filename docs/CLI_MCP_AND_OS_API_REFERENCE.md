@@ -1,4 +1,4 @@
-# CLI, MCP, Hook v2, and OS API Reference (`v2.3.0`)
+# CLI, MCP, Hook v2, and OS API Reference (`v2.6.0`)
 
 This reference specifies all `76` core `tqr` CLI subcommands (including `install`, `update`, `plugin`, `logs`, `services`, `audit-log`, `heal`, `evolve`, `compute`, and `container`), the four executable shims (`tqr`, `tqr-mcp`, `tqr-hook`, `tqr-maintenance`), `tqr-mcp` (`20` core tools, `13` `tqr://` resources, `skills-lock.json`, `--profile`/`--shortlist`), `tqr-hook` v2 with strict `agy 1.6.4+` envelope isolation and 6-stage `protojson` parity, bidirectional `agy <-> tqr` `<Display Name> OS` FastAPI routes (`76` unique routes / `91` handlers, including Streamable HTTP MCP, Agent Readiness, and SSE Event Spine), and the `14`-view Zero-CDN multi-pane Workbench shell.
 
@@ -12,6 +12,7 @@ Every interface derives its binary names, server name, and OpenAPI title dynamic
 | Composable JSON-RPC 2.0 MCP server (`20` tools + `13` resources) | `tqr-mcp` | `tqr.mcp.server:main` |
 | `15`-event / `18`-capability hook v2 runner (`<= 8000` chars) | `tqr-hook` | `tqr.hooks.runner:main` |
 | Companion Tier-0 ecosystem maintenance & plugin CLI | `tqr-maintenance` | `tqr_maintenance.cli:main` (or `tqr maintenance`) |
+| White-label scoped Antigravity launcher shim | `<slug>-agy` | `tqr_maintenance.agy_launcher:main` (e.g., `tqr-agy`) |
 | Manifest-driven 7-step cross-platform installer wizard | `tqr-installer` | `tqr.installer.wizard:main` |
 
 Global flags accepted before any subcommand: `--config-dir <PATH>`, `--profile <NAME>` (`default`, `minimal`, `legacy-ai`, `home-private`, `work-clean`), and `--version`.
@@ -54,6 +55,8 @@ Global flags accepted before any subcommand: `--config-dir <PATH>`, `--profile <
 | `--shortlist` | Boolean flag | Trims tool list to high-priority core + pack shortlist |
 | `--list-tools` | Boolean flag | Prints discovered tools as JSON and exits |
 | `--config-dir <path>` | Directory path | Overrides Flat-XDG configuration directory |
+
+Setting `TQR_SESSION_SCOPE` in the environment enables per-session MCP tool and resource scoping with pack-source attribution (matched by `tqr-hook` `PreToolUse` `SESSION_SCOPE` guards).
 
 ### 3.2 All 20 Immutable Core Tools
 

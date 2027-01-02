@@ -8,14 +8,14 @@ generated: { by: "agent:w12-docs-maint-guide", at: "2026-12-25T13:00:00Z" }
 verified: []
 stale_after: "2027-06-25"
 ccm_layer: umbrella-docs
-tqr_version: "2.3.0"
+tqr_version: "2.6.0"
 ---
 
 # TQR Ecosystem Maintenance, Plugin Onboarding & Long-Term Evolution Guide
 
-Multi-repository AI ecosystems fail slowly, not all at once. One operator drops a script into the microkernel, another pastes a private name into a README, or a hook exceeds `8000` characters. Left unchecked, thirty-six independent repositories decay back into a fragile monolith.
+Multi-repository AI ecosystems fail slowly, not all at once. One operator drops a script into the microkernel, another pastes a private name into a README, or a hook exceeds `8000` characters. Left unchecked, thirty-seven independent repositories decay back into a fragile monolith.
 
-TQR stops that decay mechanically through companion Tier-0 engine `tqr-maintenance` under `~/src/tqr/`. It routes every new asset through one validated intake door and checks eight drift vectors continuously. It audits SemVer diffs and builds 3-phase `plan_coevolution_waves()` plans before releases. It registers `service:ecosystem-drift` and `service:evolution-homeostasis` probes, onboards sidecar plugins, and exports `toqkor` GitHub bundles and `tqr export portable` archives. It also configures `agy`, `Kilo AI`, Claude Code, Cursor, Windsurf, and Codex.
+TQR stops that decay mechanically through companion Tier-0 engine `tqr-maintenance` under `~/src/tqr/`. It routes every new asset through one validated intake door and checks eight drift vectors continuously. It audits SemVer diffs and builds 3-phase `plan_coevolution_waves()` plans before releases. It registers `service:ecosystem-drift` and `service:evolution-homeostasis` probes, onboards sidecar plugins, compiles mode-scoped briefs (`tqr-agy -m <mode>`, `tqr prompt -m <mode>`, `maint_prompt_compile`), enforces `TQR_SESSION_SCOPE` MCP isolation, and exports `toqkor` GitHub bundles and `tqr export portable` archives. It also configures `agy`, `Kilo AI`, Claude Code, Cursor, Windsurf, and Codex.
 
 ---
 
@@ -30,7 +30,7 @@ TQR stops that decay mechanically through companion Tier-0 engine `tqr-maintenan
 | [5. Zero-Coupling External Plugins](#5-universal-zero-coupling-external-package-and-standalone-repo-plugin-lifecycle) | `tqr-maintenance plugins` | How do we wrap any standalone OSS repo or Python package as an MCP/CLI/skill plugin? |
 | [6. `agy`, `Kilo AI` & Installer](#6-native-agy-cli-cross-machine-kilo-ai-and-installer-evolution) | `tqr adapt`, `wizard.py` | How do we configure `agy` plugins, `Kilo AI` modes, fresh machines, and schema migrations? |
 
-**When NOT to Use `tqr-maintenance`:** Skip umbrella maintenance when editing a throwaway script outside `~/src/tqr/` or prototyping in `/tmp/`. Engage `tqr-maintenance` whenever a change touches any of the 36 repositories, Flat-XDG config, plugins, or host projections. Read [OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md](OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md) and [ARCHITECTURE_ATLAS.md](ARCHITECTURE_ATLAS.md) for the plugin manager, 4 WAL databases, and shock governor.
+**When NOT to Use `tqr-maintenance`:** Skip umbrella maintenance when editing a throwaway script outside `~/src/tqr/` or prototyping in `/tmp/`. Engage `tqr-maintenance` whenever a change touches any of the 37 repositories, Flat-XDG config, plugins, or host projections. Read [OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md](OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md) and [ARCHITECTURE_ATLAS.md](ARCHITECTURE_ATLAS.md) for the plugin manager, 4 WAL databases, and shock governor.
 
 ---
 
@@ -131,8 +131,8 @@ Public open-core repositories stay publishable only when architecture enforces h
 | :--- | :--- | :--- | :--- |
 | **Tier 0 Clean Engines** | `~/src/tqr/{tqr-core,tqr-genesis,tqr-maintenance}/` | Microkernel (`tqr-core` `--public` MIT), `tqr-core-rs`, `tqr-genesis` (`--private`), `tqr-maintenance` (`--private`) | Private pack names, static pack imports, Cyrillic, personal paths, `.env`, `.sqlite3` |
 | **Tier 2 Public Batteries** | `~/src/tqr/tqr-packs/batteries/battery-*/` | SDD, Gate-0, TDD, Triad, MCP, multi-agent, quality, docs, factory, enterprise (`toqkor/tqr-packs`) | Private domain names, credentials, host paths, un-allowlisted files, binary fonts |
-| **Tier 1 Public Packs** | `~/src/tqr/tqr-packs/public/<pack>/` | 12 public packs (`artifacts`..`software_factory`, incl. `directives`, `EXP-*`/`EXP-138.md`), `pack.toml`, `factory.yaml`, `genesis/` | Private pack references, raw `.db`/`.sqlite3` files, secrets, raw script tags |
-| **Tier 1 Private Packs** | `~/src/tqr/tqr-packs/private/<pack>/` | 10+ local private packs & private batteries (`private_quarantined = true`, `0` remotes) | Any public remote push, `PUBLISH_ALLOWLIST.toml`, `allow_public_release = true`, `tqr-packs` export |
+| **Tier 1 Public Packs** | `~/src/tqr/tqr-packs/public/<pack>/` | 10 public packs (`artifacts`..`software_factory`, `EXP-*`/`EXP-138.md`), `pack.toml`, `factory.yaml`, `genesis/` | Private pack references, raw `.db`/`.sqlite3` files, secrets, raw script tags |
+| **Tier 1 Private Packs** | `~/src/tqr/tqr-packs/private/<pack>/` | 12 local private packs & private batteries (`private_quarantined = true`, `0` remotes) | Any public remote push, `PUBLISH_ALLOWLIST.toml`, `allow_public_release = true`, `tqr-packs` export |
 | **XDG Config (`0700`)** | `~/.config/tqr/` | `identity.toml`, `config.toml`, `config.schema.json`, `packs.lock`, `conf.d/`, `profiles/` | Raw credential literals in TOML, nested `tqr/tqr/` folders, `/mnt/<drive>` hot paths |
 | **XDG Secrets (`0600`)** | `~/.config/tqr/secrets/*.env` | Machine-local API tokens (`0600`) referenced solely via relative `secrets/<name>.env` | Git commits, copies in `generations/`, echoing values in CLI/MCP/HTTP logs |
 | **XDG Data & Plugins** | `~/.local/share/tqr/` | Sidecar `plugins/<id>/`, `skills/`, `skills-lock.json`, `rules/`, `workflows/`, `indexes/`, `vaults/kaizen/` | Mutating legacy `~/.ai` files, hand-editing `skills-lock.json` |
@@ -146,7 +146,7 @@ Five independent barriers enforce the table above before any commit or release a
 
 1. **`BoundaryImportGuard` (`tqr.lifecycle.publish_audit` Layer 4 + `intake_router.py`):** Walks every `.py` file with `ast.parse()`. It rejects static imports matching `harness_pack_*`, `tqr_pack_*`, `tqr_battery_*`, `tqr_domain_*`, `tqr_private_*`, `tqr_genesis`, or `tqr_pack_sdk`, plus matching `pyproject.toml` deps. External capabilities load dynamically through `PackRegistry` and `harness-pack/v1.1`.
 2. **Opaque `PROHIBITED_TOKEN_DIGESTS` and `PROHIBITED_PATH_DIGESTS` (Layer 3):** Stores 64-character lowercase SHA-256 hashes (41 token digests and 7 path digests, mirrored in `tqr-genesis/scripts/sanitizer.py`) with zero plaintext private names. The scanner splits whole words, sub-tokens, CamelCase parts, and 1-to-3-segment POSIX path windows while blocking Cyrillic runes (`U+0400..U+04FF`).
-3. **Dynamic Private-Fleet Scanning:** Walks ancestor folders to load local `tqr-packs/packs-private-fleet.factory.yaml` and hashes every quarantined repo name dynamically. Adding a private pack updates the firewall across all 26 public repositories with zero core edits.
+3. **Dynamic Private-Fleet Scanning:** Walks ancestor folders to load local `tqr-packs/packs-private-fleet.factory.yaml` and hashes every quarantined repo name dynamically. Adding a private pack updates the firewall across all 25 public repositories with zero core edits.
 4. **`PUBLISH_ALLOWLIST.toml` Gate (Layer 1):** Public repositories ship an explicit positive allowlist of tracked paths and globs. Any untracked scratch file, stray `.env`, or accidental binary triggers `ALLOW-003` immediately under `--require-allowlist`.
 5. **`PUBLISH_RECEIPT.json` Gate (Layer 5):** Records the verified Rostra/Eloquence documentation audit (`passed: true`, `eloquence_score >= 80.0`, `zero_cyrillic: true`, `zero_secrets: true`) and blocks raw HTML script tags (`DOC-001`) across every Markdown file.
 
@@ -154,7 +154,7 @@ Five independent barriers enforce the table above before any commit or release a
 # Audit one public repository with all 5 firewall layers strict
 tqr publish-audit --strict --require-allowlist --require-receipt ~/src/tqr/tqr-core --json
 
-# Verify all 37 repositories in one read-only pass (26 public PASS, 11 private hard-blocked)
+# Verify all 37 repositories in one read-only pass (25 public PASS, 12 private hard-blocked)
 python3 ~/src/tqr/ci/run_ci_drift_gate.py --json
 ```
 
@@ -173,11 +173,11 @@ Long-lived modular workspaces accumulate silent skew between AST contracts, lock
 | **1. Genome AST** | `tqr-core` vs `genome/*.json` | Added, renamed, or dropped classes, CLI commands, MCP tools, routes, or `@hookspec`s | Flags AST drift; refreshes genome when `--allow-genome-refresh` runs |
 | **2. `packs.lock`** | 37 repos, `plugins/*`, `index.json` | Hash differs from `manifest_sha256`, missing entries, or `plugins/index.json` drift | Recomputes hashes and `index.json` while keeping `active\|suspended\|ignored` |
 | **3. `skills-lock.json`** | `skills/*/SKILL.md` | Missing or tampered projected skill file (`verify_skills_lock(data_dir)`) | Re-projects clean skills from packs/plugins and reseals SHA-256 hashes |
-| **4. Egress & Allowlist** | 26 public + 11 private repos | Un-allowlisted file, missing `PUBLISH_RECEIPT.json`, or weak quarantine lock | Reports `findings[]`; blocks healing over leaks until scrubbed |
+| **4. Egress & Allowlist** | 25 public + 12 private repos | Un-allowlisted file, missing `PUBLISH_RECEIPT.json`, or weak quarantine lock | Reports `findings[]`; blocks healing over leaks until scrubbed |
 | **5. Host Adapters** | `agy`, `kilo`, Claude, Cursor, Windsurf, Codex | Stale `hooks.json` (`> 8000c` or nested), stale `mcp_config.json`, missing modes | Re-runs non-destructive `adapt_workspace()` across enabled hosts |
 | **6. Vaults & Palace** | `VaultMountService` + 109 tunnels | Broken read-only FTS5 symlink, write bit, or missing `node_a`/`node_b` anchor | Restores `mode=ro&immutable=1` links and reports broken anchors |
 | **7. Vault Independence** | `~/.local/share/tqr/indexes/` | Any symlink pointing back into preserved legacy `~/.ai` | Flags legacy symlink coupling so `ext4` vaults stay independent |
-| **8. Zero Private Egress** | 26 public repos + docs | Opaque SHA-256 quarantined codec or cold-archive token leak | Blocks release/heal until quarantined token leaves public surface |
+| **8. Zero Private Egress** | 25 public repos + docs | Opaque SHA-256 quarantined codec or cold-archive token leak | Blocks release/heal until quarantined token leaves public surface |
 
 ### 3.2 Transactional Self-Healing and Automatic Rollback Flow
 
@@ -557,14 +557,14 @@ Hardcoded installer lists fall behind the moment an ecosystem adds a 36th reposi
 
 ### 6.6 Centralized Version Catalog (`VERSIONS.toml`) and Vendor-Neutral Naming
 
-Simultaneous multi-pack upgrades create version drift whenever engineers hand-edit `pack.toml`, `pyproject.toml`, `plugin.py`, `catalog.toml`, and `PUBLISH_RECEIPT.json` across dozens of repositories. Starting in `v2.5.0`, the umbrella root keeps one declarative version catalog ([VERSIONS.toml](../VERSIONS.toml)) outside all 26 public Git sub-repositories, paired with `tqr_maintenance.version_catalog`:
+Simultaneous multi-pack upgrades create version drift whenever engineers hand-edit `pack.toml`, `pyproject.toml`, `plugin.py`, `catalog.toml`, and `PUBLISH_RECEIPT.json` across dozens of repositories. Starting in `v2.5.0`, the umbrella root keeps one declarative version catalog ([VERSIONS.toml](../VERSIONS.toml)) outside all 25 public Git sub-repositories, paired with `tqr_maintenance.version_catalog`:
 
 ```bash
 # Audit version parity across WORKSPACE.toml, tqr-packs/catalog.toml, and all 37 repositories
 tqr-maintenance versions check --json
 
 # Preview a coordinated bump for individual repos or groups (batteries, public_packs, tier0, all_public, all)
-tqr-maintenance versions sync --set batteries=2.5.0 --set coding=2.5.0 --json
+tqr-maintenance versions sync --set batteries=2.6.0 --set coding=2.6.0 --json
 
 # Apply version updates atomically (keeps CONVEYOR_VERSION untouched and excludes private packs from catalog.toml)
 tqr-maintenance versions sync --apply --json
@@ -576,8 +576,8 @@ tqr-maintenance versions sync --apply --json
 
 ## Related Guides
 
-* [VERSIONS.toml](../VERSIONS.toml): Centralized single-source-of-truth version catalog for all 36 repositories
-* [WORKSPACE.toml](../WORKSPACE.toml): Active 36-repo umbrella descriptor and `[github]` `4-repo-split-visibility` config
+* [VERSIONS.toml](../VERSIONS.toml): Centralized single-source-of-truth version catalog for all 37 repositories
+* [WORKSPACE.toml](../WORKSPACE.toml): Active 37-repo umbrella descriptor and `[github]` `4-repo-split-visibility` config
 * [GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md): 3-tier `https://github.com/toqkor` visibility map (`2` public, `2` private, `10` local)
 * [MULTI_MACHINE_PRIVATE_GATEWAY_AND_COMPUTE_GUIDE.md](MULTI_MACHINE_PRIVATE_GATEWAY_AND_COMPUTE_GUIDE.md): `home-private`/`work-clean` profiles, `PackGateway`, `tqr compute`, `tqr container`, and OSS plugins
 * [INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md](INSTALLATION_UPGRADE_AND_AGY_MIGRATION_GUIDE.md): Fresh-install, `tqr update`, and lossless `agy` + `systemd --user` migration playbook

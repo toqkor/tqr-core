@@ -201,7 +201,7 @@ def _write_minimal_valid_config_dir(base_dir: Path, slug: str = "tqr") -> Path:
 
 
 def test_package_lazy_exports_and_version() -> None:
-    assert tqr.__version__ == "2.5.1"
+    assert tqr.__version__ == "2.6.0"
     assert tqr.BrandProfile is BrandProfile
     assert tqr.TqrConfig is TqrConfig
     assert tqr.PackInfo is PackInfo
@@ -1081,6 +1081,7 @@ def test_sibling_bridge_private_path_inference_and_sidecar_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import json
+
     from tqr.bridges.siblings import (
         _load_sibling_module,
         probe_sibling_bridges,

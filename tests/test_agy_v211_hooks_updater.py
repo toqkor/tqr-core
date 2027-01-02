@@ -253,7 +253,7 @@ def test_agy_v211_plugin_projection_normalization_caps_and_host_spec(tmp_path: P
         "license": "MIT",
         "logo": "assets/logo.svg",
         "name": "tqr",
-        "version": "2.5.1",
+        "version": "2.6.0",
     }
     logo = staged / "assets" / "logo.svg"
     assert logo.is_file()
@@ -802,6 +802,7 @@ def test_first_class_install_and_update_with_state_preservation_and_auto_rollbac
     assert receipt_path.read_text(encoding="utf-8") == receipt_orig
     assert (bin_dir / "tqr").is_file() and bool((bin_dir / "tqr").stat().st_mode & stat.S_IXUSR)
     assert (bin_dir / "tqr-maintenance").is_file()
+    assert (bin_dir / "tqr-agy").is_file()
 
     # Verify packs.lock refreshed exact SHA-256 and kept beta-suspended suspended
     lock_doc = tomllib.loads((cfg_dir / "packs.lock").read_text(encoding="utf-8"))
@@ -850,3 +851,163 @@ def test_bare_stdlib_python_dash_s_importability_for_v211_modules() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"python -S failed: {proc.stderr}"
+
+
+def test_mode_directives_posture_guards_and_scope_enforcement(tmp_path: Path) -> None:
+    _home_dir, cfg_dir, config = _setup_workspace(tmp_path)
+    del _home_dir, cfg_dir
+    registry = PackRegistry(config=config)
+
+    # 1. @plan directive injects Mode Brief with FSM + Proactive Gap Audit
+    res_plan, blocked_plan = evaluate_agy_hook_event(
+        "PreInvocation",
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "mode-conv-1",
+            "invocationNum": 0,
+            "lastUserInput": "@plan Design distributed queue",
+        },
+        config=config,
+        registry=registry,
+    )
+    assert blocked_plan is False
+    msg_plan = res_plan["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "mode=plan" in msg_plan
+    assert "STATE_REASONING" in msg_plan
+    assert "nice-to-have" in msg_plan.lower()
+
+    # In plan mode (read_only_workspace), workspace edits are denied, brain artifacts allowed
+    deny_ws, is_blk = evaluate_agy_hook_event(
+        "PreToolUse",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "mode-conv-1",
+            "toolCall": {"name": "edit_file", "args": {"Path": "/workspace/src/app.py"}},
+        },
+        config=config,
+        registry=registry,
+    )
+    assert is_blk is True
+    assert deny_ws["decision"] == "deny"
+
+    allow_brain, is_blk_brain = evaluate_agy_hook_event(
+        "PreToolUse",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "mode-conv-1",
+            "artifactDirectoryPath": str(tmp_path / "brain"),
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(tmp_path / "brain" / "plan.md")},
+            },
+        },
+        config=config,
+        registry=registry,
+    )
+    assert is_blk_brain is False
+    assert allow_brain.get("decision") != "deny"
+
+    # 2. Switch mid-session to @implement -> unlocks workspace edits
+    res_impl, blocked_impl = evaluate_agy_hook_event(
+        "PreInvocation",
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "mode-conv-1",
+            "invocationNum": 0,
+            "lastUserInput": "@implement Apply planned changes",
+        },
+        config=config,
+        registry=registry,
+    )
+    assert blocked_impl is False
+    assert "mode=implement" in res_impl["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    allow_ws, is_blk_ws = evaluate_agy_hook_event(
+        "PreToolUse",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "mode-conv-1",
+            "toolCall": {"name": "edit_file", "args": {"Path": "/workspace/src/app.py"}},
+        },
+        config=config,
+        registry=registry,
+    )
+    assert is_blk_ws is False
+    assert allow_ws.get("decision") != "deny"
+
+    # 3. @research denies mutating commands and workspace writes
+    evaluate_agy_hook_event(
+        "PreInvocation",
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "mode-conv-2",
+            "invocationNum": 0,
+            "lastUserInput": "@research Inspect repository structure",
+        },
+        config=config,
+        registry=registry,
+    )
+    deny_cmd, is_blk_cmd = evaluate_agy_hook_event(
+        "PreToolUse",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "mode-conv-2",
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "git commit -m test"}},
+        },
+        config=config,
+        registry=registry,
+    )
+    assert is_blk_cmd is True
+    assert deny_cmd["decision"] == "deny"
+
+    # 4. Precompiled Task Brief suppresses duplicate systemMessage and persists scope
+    scope_file = tmp_path / "env_scope.json"
+    scope_file.write_text(
+        json.dumps(
+            {
+                "mode": "plan",
+                "posture": "read_only_workspace",
+                "strict_tools": True,
+                "allowed_core_tools": ["packs_list"],
+                "allowed_mcp_tools": ["alpha_tool"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    prev_scope = os.environ.get("TQR_SESSION_SCOPE")
+    os.environ["TQR_SESSION_SCOPE"] = str(scope_file)
+    try:
+        res_pre, blk_pre = evaluate_agy_hook_event(
+            "PreInvocation",
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "mode-conv-3",
+                "invocationNum": 0,
+                "lastUserInput": "[TQR Task Brief | mode=plan | posture=read_only_workspace]\nBuild plan",
+            },
+            config=config,
+            registry=registry,
+        )
+    finally:
+        if prev_scope is None:
+            os.environ.pop("TQR_SESSION_SCOPE", None)
+        else:
+            os.environ["TQR_SESSION_SCOPE"] = prev_scope
+    assert blk_pre is False
+    assert res_pre == {}
+
+    deny_mcp, blk_mcp = evaluate_agy_hook_event(
+        "PreToolUse",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "mode-conv-3",
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {"ServerName": "tqr_tqr-mcp", "ToolName": "disallowed_tool"},
+            },
+        },
+        config=config,
+        registry=registry,
+    )
+    assert blk_mcp is True
+    assert deny_mcp["decision"] == "deny"

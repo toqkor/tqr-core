@@ -532,6 +532,11 @@ class InstallerSelection:
         """Return white-label maintenance CLI binary name."""
         return f"{self.slug}-maintenance"
 
+    @property
+    def agy_launcher_binary_name(self) -> str:
+        """Return white-label mode-aware Antigravity launcher binary name."""
+        return f"{self.slug}-agy"
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize selection into a JSON-safe dictionary."""
         return {

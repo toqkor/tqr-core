@@ -15,7 +15,7 @@ Dropping thirty-plus repositories directly inside `~/src/` creates flat sibling 
 TQR chooses a plain **Source Umbrella Workspace** (`~/src/<slug>/`, default `~/src/tqr/`):
 
 * **No Parent `.git` Directory:** `~/src/tqr/` holds `WORKSPACE.toml`, `README.md`, `docs/`, `ci/`, and `tests_runtime/` outside Git. Each of the 37 child repositories maintains an independent clean-genesis commit graph.
-* **Strict Visibility Separation (`https://github.com/toqkor`):** Under the 3-tier topology ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core/` and `tqr-packs/` (`12` starter batteries, `12` public packs, and [catalog.toml](../tqr-packs/catalog.toml)) ship as `--public` MIT GitHub repositories. `tqr-genesis/` and `tqr-maintenance/` ship as `--private` GitHub repositories while passing clean-room `publish-audit --strict` locally. All `10` quarantined private packs (`tqr-packs/private/`) stay strictly local-only with `0` remotes.
+* **Strict Visibility Separation (`https://github.com/toqkor`):** Under the 3-tier topology ([GITHUB_PUBLICATION_TOPOLOGY.md](GITHUB_PUBLICATION_TOPOLOGY.md)), `tqr-core/` and `tqr-packs/` (`12` starter batteries, `10` public packs, and [catalog.toml](../tqr-packs/catalog.toml)) ship as `--public` MIT GitHub repositories. `tqr-genesis/` and `tqr-maintenance/` ship as `--private` GitHub repositories while passing clean-room `publish-audit --strict` locally. All `12` quarantined private packs (`tqr-packs/private/`) stay strictly local-only with `0` remotes.
 * **Flat Single-Level XDG Runtime:** Configuration, shared runtime assets, transactional state, and caches stay flat at `~/.config/<slug>/`, `~/.local/share/<slug>/`, `~/.local/state/<slug>/`, and `~/.cache/<slug>/`. Named `profiles/*.toml` files (`default`, `home-private`, `work-clean`, `minimal`, `legacy-ai`) isolate operating modes without double-nested folders.
 
 ---
@@ -24,24 +24,24 @@ TQR chooses a plain **Source Umbrella Workspace** (`~/src/<slug>/`, default `~/s
 
 Every component occupies one explicit tier with enforceable publication and storage boundaries.
 
-| Tier | Path Pattern | Scope (`v2.5.0` Active) | Publication Policy |
+| Tier | Path Pattern | Scope (`v2.6.0` Active) | Publication Policy |
 | :--- | :--- | :--- | :--- |
-| **Tier 0: Core Engine** | `$SRC_ROOT/<slug>-core/` | Microkernel (`67` modules), pure-safe Rust (`tqr-core-rs --serve-stdio`, `0` `cdylib`/`C-ABI`/`unsafe`), `24` `@hookspec`, `76` CLI, `20` MCP, `76` OS routes, `14` views, observability & evolution | Public: `toqkor/tqr-core` (`--public`, `MIT`) |
+| **Tier 0: Core Engine** | `$SRC_ROOT/<slug>-core/` | Microkernel (`67` modules), pure-safe Rust (`tqr-core-rs --serve-stdio`, `0` `cdylib`/`C-ABI`/`unsafe`), `24` `@hookspec`, `76` CLI, `20` MCP, `76` OS routes, `14` views, `TQR_SESSION_SCOPE`, observability & evolution | Public: `toqkor/tqr-core` (`--public`, `MIT`) |
 | **Tier 0: Genesis Kit** | `$SRC_ROOT/<slug>-genesis/` | Bare-stdlib Spec-as-Source kit (`ConformanceBench v2` `100.0%` incl. `A8`, 5 AST lockfiles) | Private: `toqkor/tqr-genesis` (`--private`, `0` drift) |
-| **Tier 0: Maintenance** | `$SRC_ROOT/<slug>-maintenance/` | Intake router, 8-vector drift/heal, SemVer & co-evolution waves, `github-export`, portable export, external plugins | Private: `toqkor/tqr-maintenance` (`--private`) |
+| **Tier 0: Maintenance** | `$SRC_ROOT/<slug>-maintenance/` | Intake router, 8-vector drift/heal, SemVer & co-evolution waves, `tqr-agy`, `maint_prompt_compile`, `github-export`, portable export, external plugins | Private: `toqkor/tqr-maintenance` (`--private`) |
 
 Starter batteries, domain packs, and machine-local runtime planes complete the five-tier model.
 
-| Tier | Path Pattern | Scope (`v2.5.0` Active) | Publication Policy |
+| Tier | Path Pattern | Scope (`v2.6.0` Active) | Publication Policy |
 | :--- | :--- | :--- | :--- |
-| **Tier 2: Batteries** | `$SRC_ROOT/<slug>-packs/batteries/` | 12 `battery-*` modules (`9` at `v2.5.0`, `1` at `v2.4.0`, `2` at `v2.3.0`), 118 agents, zero binary fonts | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 11 public domain packs (`5` at `v2.5.0`, `6` at `v2.3.0`, incl. `directives` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
-| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 11 quarantined private domain packs (`3` at `v2.5.0`, `8` at `v2.3.0`, incl. `okf` & private `experiences/`, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
-| **Runtime & Plugins** | `~/.local/{bin,share,state}/<slug>/` | 4 shims, `installed-packs/`, sidecar `plugins/`, `skills-lock.json`, `control_plane.sqlite3`, 4 `observability/*.sqlite3`, `vaults/kaizen/` | Machine-local (never committed) |
+| **Tier 2: Batteries** | `$SRC_ROOT/<slug>-packs/batteries/` | 12 `battery-*` modules (all `v2.6.0`), 118 agents, zero binary fonts | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
+| **Tier 1: Public Packs** | `$SRC_ROOT/<slug>-packs/public/` | 10 public domain packs (all `v2.6.0`, incl. `coding` & `science`) | Public: `toqkor/tqr-packs` (`--public`, `MIT`) |
+| **Tier 1: Private Packs** | `$SRC_ROOT/<slug>-packs/private/` | 12 quarantined private domain packs (local-only, `allow_public_release: false`) | Local-Only (`0` remotes, `packs.lock`) |
+| **Runtime & Plugins** | `~/.local/{bin,share,state}/<slug>/` | 5 shims (`tqr`, `tqr-mcp`, `tqr-hook`, `tqr-maintenance`, `tqr-agy`), `installed-packs/`, sidecar `plugins/`, `skills-lock.json`, `control_plane.sqlite3`, 4 `observability/*.sqlite3`, `vaults/kaizen/` | Machine-local (never committed) |
 
 Sixteen Bernstein-disjoint delivery waves reached `v2.3.0`, followed by `v2.4.0` governance upgrades on `battery-enterprise-hub`, `battery-multi-agent`, and `battery-genesis-sdk`:
 
-* **Waves `0..8` (`v2.0.0` baseline):** Sealed legacy backup, bootstrapped Flat-XDG `gen-0001`, and shipped zero-domain `tqr-core` and bare-stdlib `tqr-genesis`. Built 12 batteries, 11 public packs, and quarantined private packs, activated shims and `<loopback>:8010/os`, landed the CI Drift Gate, and decoupled `vaults/kaizen/`.
+* **Waves `0..8` (`v2.0.0` baseline):** Sealed legacy backup, bootstrapped Flat-XDG `gen-0001`, and shipped zero-domain `tqr-core` and bare-stdlib `tqr-genesis`. Built 12 batteries, 10 public packs, and quarantined private packs, activated shims and `<loopback>:8010/os`, landed the CI Drift Gate, and decoupled `vaults/kaizen/`.
 * **Waves `9..12` (`v2.1.0`..`v2.2.0`):** Compiled pure-safe Rust dual-kernel (`12` algorithms, upgraded in `v2.3.0` to `#![forbid(unsafe_code)]` + `tqr-core-rs --serve-stdio` with zero `cdylib`/`C-ABI`) and expanded `HarnessPackSpec` with `register_context_codecs`. Shipped `tqr-hook` v2, read-only FTS5 `VaultMountService`, Knowledge Palace v2, `tqr-maintenance`, sidecar plugins, native `agy` plugin bundles, and `Kilo AI` adapters.
 * **Waves `13..14` (`v2.3.0` microkernel & portable/hybrid OS):** Removed all hardcoded plugin names and binary fonts from `tqr-core`. Added external `tqr-packs/catalog.toml`, pure-stdlib `tqr.plugins.manager`, `register_workbench_assets`, `register_audit_extensions`, `register_plugin_lifecycle`, and `tqr export portable`.
 * **Waves `15..16` (`v2.3.0` observability, evolution & 3-layer testing):** Shipped `tqr.observability` (`logs.sqlite3` FTS5, `audit.sqlite3` QUIPU chain, `monitoring.sqlite3`, 6-state `ServiceSupervisor`, ANSI + 8-format exporter, `register_monitored_services`). Shipped `tqr.evolution` (`evolution.sqlite3`, Shock Governor, Epistasis Matrix, Worker Policing, Tinbergen 4Q, homeostasis, `register_evolution_policies`, `public/science/evolution_models.py`, `plan_coevolution_waves`), `99.16%` core unit coverage, `33/33` integration tests, and `run_ecosystem_matrix_gate.py`.
@@ -80,6 +80,7 @@ Read these companion guides for full operational details:
 * [Architecture Atlas](ARCHITECTURE_ATLAS.md)
 * [Observability, Self-Healing, and Evolution Guide](OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md)
 * [Ecosystem Maintenance and Evolution Guide](ECOSYSTEM_MAINTENANCE_AND_EVOLUTION_GUIDE.md)
+* [Zero-Egress Static Web and Cross-Runtime Verification Guide](ZERO_EGRESS_STATIC_WEB_AND_CROSS_RUNTIME_VERIFICATION_GUIDE.md)
 
 ---
 

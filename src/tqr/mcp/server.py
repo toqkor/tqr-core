@@ -10,6 +10,7 @@ import hmac
 import importlib.util
 import inspect
 import json
+import os
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -120,6 +121,31 @@ CORE_RESOURCE_URIS: tuple[str, ...] = (
 )
 
 _SHORTLIST_DESC_MAX_CHARS: int = 120
+_SESSION_SCOPE_MAX_BYTES: int = 262_144
+
+
+def _resolve_session_scope_env_path(config: TqrConfig) -> Path | None:
+    """Resolve optional session scope JSON path from env vars."""
+    env_candidates = (f"{config.identity.env_prefix}_SESSION_SCOPE", "TQR_SESSION_SCOPE")
+    for env_key in dict.fromkeys(env_candidates):
+        raw_val = os.environ.get(env_key, "").strip()
+        if raw_val:
+            return Path(raw_val).expanduser()
+    return None
+
+
+def _load_mcp_session_scope(config: TqrConfig) -> dict[str, Any] | None:
+    """Fail-open loader for compact per-session MCP tool/resource scoping JSON."""
+    scope_path = _resolve_session_scope_env_path(config)
+    if scope_path is None or scope_path.suffix.lower() != ".json":
+        return None
+    try:
+        if not scope_path.is_file() or scope_path.stat().st_size > _SESSION_SCOPE_MAX_BYTES:
+            return None
+        parsed = json.loads(scope_path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
 
 
 def _normalize_mcp_json_schema(node: Any) -> Any:
@@ -722,6 +748,7 @@ class McpServer:
         )
         self.profile: str = normalized_profile
         self.shortlist: bool = bool(shortlist)
+        self._session_scope: dict[str, Any] | None = _load_mcp_session_scope(self.config)
         self._tools: dict[str, McpTool] = {}
         self._resources: dict[str, McpResource] = {}
         self._register_core_tools()
@@ -737,30 +764,76 @@ class McpServer:
         )
 
     def _visible_tools(self) -> list[McpTool]:
-        if not self.shortlist:
-            return list(self._tools.values())
-        shortlisted: list[McpTool] = []
-        for name in SHORTLIST_TOOL_NAMES:
-            tool = self._tools.get(name)
-            if tool is not None:
-                shortlisted.append(tool)
-        return shortlisted
+        if self.shortlist:
+            base_tools: list[McpTool] = []
+            for name in SHORTLIST_TOOL_NAMES:
+                tool = self._tools.get(name)
+                if tool is not None:
+                    base_tools.append(tool)
+        else:
+            base_tools = list(self._tools.values())
+
+        scope = self._session_scope
+        if not isinstance(scope, dict) or scope.get("enabled", True) is False:
+            return base_tools
+
+        allowed_core = {
+            str(x).strip() for x in (scope.get("allowed_core_tools") or ()) if str(x).strip()
+        }
+        allowed_mcp = {
+            str(x).strip() for x in (scope.get("allowed_mcp_tools") or ()) if str(x).strip()
+        }
+        allowed_packs = {
+            str(x).strip() for x in (scope.get("allowed_packs") or ()) if str(x).strip()
+        }
+        if not allowed_core and not allowed_mcp and not allowed_packs:
+            return base_tools
+
+        always_core = {"harness_status", "gate0_check"}
+        filtered: list[McpTool] = []
+        for tool in base_tools:
+            if tool.source == "core":
+                if not allowed_core or tool.name in allowed_core or tool.name in always_core:
+                    filtered.append(tool)
+            elif tool.name in allowed_mcp or tool.source in allowed_packs:
+                filtered.append(tool)
+        return filtered
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Return ordered list of MCP tool descriptors filtered by profile and shortlist."""
-        return [tool.to_descriptor(compact=self.shortlist) for tool in self._visible_tools()]
+        use_compact = self.shortlist or bool(
+            isinstance(self._session_scope, dict)
+            and self._session_scope.get("compact_descriptions", True)
+        )
+        return [tool.to_descriptor(compact=use_compact) for tool in self._visible_tools()]
 
     def tool_names(self) -> list[str]:
         """Return visible MCP tool names."""
         return [tool.name for tool in self._visible_tools()]
 
+    def _visible_resources(self) -> list[McpResource]:
+        scope = self._session_scope
+        if not isinstance(scope, dict) or scope.get("enabled", True) is False:
+            return list(self._resources.values())
+        allowed_packs = {
+            str(x).strip() for x in (scope.get("allowed_packs") or ()) if str(x).strip()
+        }
+        if not allowed_packs:
+            return list(self._resources.values())
+        core_uris = set(CORE_RESOURCE_URIS)
+        return [
+            res
+            for res in self._resources.values()
+            if res.source == "core" or res.uri in core_uris or res.source in allowed_packs
+        ]
+
     def list_resources(self) -> list[dict[str, Any]]:
         """Return ordered list of MCP `resources/list` descriptors."""
-        return [res.to_descriptor() for res in self._resources.values()]
+        return [res.to_descriptor() for res in self._visible_resources()]
 
     def resource_uris(self) -> list[str]:
         """Return registered MCP resource URIs."""
-        return list(self._resources.keys())
+        return [res.uri for res in self._visible_resources()]
 
     def _allowed_core_tools(self) -> set[str]:
         if self.profile == "minimal":
@@ -1090,20 +1163,39 @@ class McpServer:
     def _register_pack_tools(self) -> None:
         if self.profile == "minimal":
             return
-        raw_results = self.registry.pm.hook.register_mcp_tools()
-        for batch in raw_results:
-            if not batch:
-                continue
-            entries = batch if isinstance(batch, (list, tuple)) else [batch]
+
+        def _ingest_batch(raw_batch: Any, pack_source: str | None) -> None:
+            if not raw_batch:
+                return
+            entries = raw_batch if isinstance(raw_batch, (list, tuple)) else [raw_batch]
             for item in entries:
                 normalized = self._normalize_pack_tool(item)
                 if normalized is None:
                     continue
+                if pack_source and normalized.source in {"", "pack"}:
+                    normalized.source = pack_source
                 if normalized.name in CORE_TOOL_NAMES:
                     continue
                 if self.profile == "triad" and not _is_triad_pack_tool(normalized):
                     continue
                 self._tools[normalized.name] = normalized
+
+        seen_plugin_ids: set[int] = set()
+        for pack_info in self.registry.list_packs():
+            plugin = self.registry.pm.get_plugin(pack_info.name)
+            if plugin is None:
+                continue
+            seen_plugin_ids.add(id(plugin))
+            reg_fn = getattr(plugin, "register_mcp_tools", None)
+            if callable(reg_fn):
+                _ingest_batch(reg_fn(), pack_info.name)
+
+        for plugin in self.registry.pm.get_plugins():
+            if id(plugin) in seen_plugin_ids:
+                continue
+            reg_fn = getattr(plugin, "register_mcp_tools", None)
+            if callable(reg_fn):
+                _ingest_batch(reg_fn(), None)
 
     def _normalize_pack_tool(self, item: Any) -> McpTool | None:
         if isinstance(item, McpTool):
@@ -1228,17 +1320,36 @@ class McpServer:
             self._resources[res.uri] = res
 
     def _register_pack_resources(self) -> None:
-        raw_results = self.registry.pm.hook.register_mcp_resources()
         core_set = set(CORE_RESOURCE_URIS)
-        for batch in raw_results:
-            if not batch:
-                continue
-            entries = batch if isinstance(batch, (list, tuple)) else [batch]
+
+        def _ingest_res_batch(raw_batch: Any, pack_source: str | None) -> None:
+            if not raw_batch:
+                return
+            entries = raw_batch if isinstance(raw_batch, (list, tuple)) else [raw_batch]
             for item in entries:
                 normalized = self._normalize_pack_resource(item)
                 if normalized is None or normalized.uri in core_set:
                     continue
+                if pack_source and normalized.source in {"", "pack"}:
+                    normalized.source = pack_source
                 self._resources[normalized.uri] = normalized
+
+        seen_plugin_ids: set[int] = set()
+        for pack_info in self.registry.list_packs():
+            plugin = self.registry.pm.get_plugin(pack_info.name)
+            if plugin is None:
+                continue
+            seen_plugin_ids.add(id(plugin))
+            reg_fn = getattr(plugin, "register_mcp_resources", None)
+            if callable(reg_fn):
+                _ingest_res_batch(reg_fn(), pack_info.name)
+
+        for plugin in self.registry.pm.get_plugins():
+            if id(plugin) in seen_plugin_ids:
+                continue
+            reg_fn = getattr(plugin, "register_mcp_resources", None)
+            if callable(reg_fn):
+                _ingest_res_batch(reg_fn(), None)
 
     def _normalize_pack_resource(self, item: Any) -> McpResource | None:
         if isinstance(item, McpResource):

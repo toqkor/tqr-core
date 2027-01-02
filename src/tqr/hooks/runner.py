@@ -448,9 +448,168 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
 MAX_HOOK_OUTPUT_CHARS: int = 8000
 MAX_SESSION_START_CHARS: int = 600
 MAX_PREINVOCATION_ADVISORY_CHARS: int = 1200
+MAX_MODE_BRIEF_CHARS: int = 1800
 MAX_POSTINVOCATION_ADVISORY_CHARS: int = 1200
 MAX_RECOVERY_CARD_CHARS: int = 1000
 MAX_TRACKED_SESSIONS: int = 128
+
+_CANONICAL_MODES: tuple[str, ...] = (
+    "plan",
+    "implement",
+    "research",
+    "review",
+    "release",
+    "auto",
+)
+_MODE_ALIASES: dict[str, str] = {
+    "plan": "plan",
+    "planning": "plan",
+    "architect": "plan",
+    "design": "plan",
+    "spec": "plan",
+    "implement": "implement",
+    "impl": "implement",
+    "build": "implement",
+    "code": "implement",
+    "tdd": "implement",
+    "research": "research",
+    "recon": "research",
+    "explore": "research",
+    "investigate": "research",
+    "review": "review",
+    "audit": "review",
+    "security": "review",
+    "verify": "review",
+    "critique": "review",
+    "release": "release",
+    "publish": "release",
+    "ship": "release",
+    "conveyor": "release",
+    "export": "release",
+    "auto": "auto",
+}
+_MODE_POSTURES: dict[str, str] = {
+    "plan": "read_only_workspace",
+    "implement": "workspace_write_guarded",
+    "research": "strict_read_only",
+    "review": "strict_read_only",
+    "release": "workspace_write_guarded",
+}
+_MODE_FSM_STATES: dict[str, tuple[str, ...]] = {
+    "plan": (
+        "STATE_REASONING",
+        "STATE_DOC_RESOLUTION",
+        "STATE_SANDBOX_COMPUTE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_SYNTHESIS",
+    ),
+    "implement": (
+        "STATE_REASONING",
+        "STATE_SANDBOX_COMPUTE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_MUTATION_PREPARE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_MEMORY_PERSIST",
+        "STATE_SYNTHESIS",
+    ),
+    "research": (
+        "STATE_DOC_RESOLUTION",
+        "STATE_SANDBOX_COMPUTE",
+        "STATE_REASONING",
+        "STATE_CRITIQUE_GATE",
+        "STATE_SYNTHESIS",
+    ),
+    "review": (
+        "STATE_DOC_RESOLUTION",
+        "STATE_SANDBOX_COMPUTE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_SYNTHESIS",
+    ),
+    "release": (
+        "STATE_REASONING",
+        "STATE_SANDBOX_COMPUTE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_MUTATION_PREPARE",
+        "STATE_CRITIQUE_GATE",
+        "STATE_SYNTHESIS",
+    ),
+}
+_MODE_CLASSIFY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "plan": (
+        "plan",
+        "design",
+        "architect",
+        "spec",
+        "roadmap",
+        "proposal",
+        "blueprint",
+        "strategy",
+        "schema",
+    ),
+    "implement": (
+        "implement",
+        "build",
+        "code",
+        "fix",
+        "patch",
+        "refactor",
+        "create",
+        "add",
+        "edit",
+        "write",
+        "test",
+    ),
+    "research": (
+        "research",
+        "explore",
+        "investigate",
+        "find",
+        "search",
+        "trace",
+        "explain",
+        "survey",
+        "compare",
+        "read",
+    ),
+    "review": (
+        "review",
+        "audit",
+        "security",
+        "check",
+        "verify",
+        "inspect",
+        "critique",
+        "redteam",
+        "owasp",
+        "vulnerability",
+    ),
+    "release": (
+        "release",
+        "publish",
+        "ship",
+        "deploy",
+        "tag",
+        "changelog",
+        "semver",
+        "export",
+        "conveyor",
+    ),
+}
+_MODE_DIRECTIVE_RE = re.compile(
+    r"^\s*(?:@mode:|#mode:|@)"
+    r"(plan|planning|architect|design|spec|implement|impl|build|code|tdd|"
+    r"research|recon|explore|investigate|review|audit|security|verify|critique|"
+    r"release|publish|ship|conveyor|export|auto)\b[:\s,-]*",
+    re.IGNORECASE,
+)
+_PRECOMPILED_BRIEF_MARKER: str = "[TQR Task Brief |"
+_PRECOMPILED_MODE_RE = re.compile(r"\bmode=([a-z]+)\b", re.IGNORECASE)
+_MUTATING_CMD_RE = re.compile(
+    r"\b(?:git\s+(?:commit|push|merge|rebase|reset|checkout\s+-b|tag\s+-a|clean)|"
+    r"rm\s+|mv\s+|chmod\s+|chown\s+|sed\s+-i|pip\s+install|npm\s+install)\b",
+    re.IGNORECASE,
+)
+_SCOPE_MAX_BYTES: int = 262_144
 
 AGY_LIFECYCLE_EVENTS: tuple[str, ...] = (
     "SessionStart",
@@ -694,7 +853,7 @@ def invalidate_hook_manifest_cache(config_or_state_dir: TqrConfig | Path | str) 
         contextlib.suppress(OSError),
         _flock_path(state_dir / ".hook_manifest_cache.flock"),
     ):
-        for fname in ("hook_manifest_cache.json", "hook_manifest_cache.meta"):
+        for fname in ("hook_manifest_cache.json", "hook_manifest_cache.meta", "capability_index.json"):
             target = state_dir / fname
             if target.exists() or target.is_symlink():
                 target.unlink(missing_ok=True)
@@ -1735,6 +1894,213 @@ def _eval_agy_session_start(
     return {"injectSteps": [{"systemMessage": {"systemMessage": summary}}]}, False
 
 
+def _classify_mode_fast(prompt: str) -> str:
+    """Classify an auto-mode task prompt into one of five concrete operating modes."""
+    tokens = _WORD_TOK_RE.findall(prompt.lower())
+    if not tokens:
+        return "plan"
+    scores: dict[str, int] = dict.fromkeys(_MODE_POSTURES, 0)
+    for tok in tokens:
+        for mode_name, keywords in _MODE_CLASSIFY_KEYWORDS.items():
+            if tok in keywords:
+                scores[mode_name] += 1
+    best_mode = max(scores, key=lambda m: (scores[m], 1 if m == "plan" else 0))
+    return best_mode if scores[best_mode] > 0 else "plan"
+
+
+def _resolve_env_session_scope(config: TqrConfig) -> dict[str, Any] | None:
+    """Read optional session scope JSON from <ENV_PREFIX>_SESSION_SCOPE or TQR_SESSION_SCOPE."""
+    for env_key in dict.fromkeys((f"{config.identity.env_prefix}_SESSION_SCOPE", "TQR_SESSION_SCOPE")):
+        raw_val = os.environ.get(env_key, "").strip()
+        if not raw_val:
+            continue
+        scope_path = Path(raw_val).expanduser()
+        if scope_path.suffix.lower() != ".json":
+            continue
+        with contextlib.suppress(OSError, json.JSONDecodeError, ValueError):
+            if scope_path.is_file() and scope_path.stat().st_size <= _SCOPE_MAX_BYTES:
+                parsed = json.loads(scope_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    return parsed
+    return None
+
+
+def _read_active_conv_scope(
+    config: TqrConfig,
+    state_dir: Path,
+    conv_key: str,
+) -> dict[str, Any] | None:
+    """Read per-conversation scope state, falling back to env SESSION_SCOPE."""
+    conv_path = state_dir / f"conv_scope_{conv_key}.json"
+    if conv_path.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError, ValueError):
+            if conv_path.stat().st_size <= _SCOPE_MAX_BYTES:
+                parsed = json.loads(conv_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    return parsed
+    return _resolve_env_session_scope(config)
+
+
+def _write_active_conv_scope(
+    state_dir: Path,
+    conv_key: str,
+    scope_doc: Mapping[str, Any],
+) -> None:
+    """Atomically persist per-conversation mode/posture scope with 0600 permissions."""
+    conv_path = state_dir / f"conv_scope_{conv_key}.json"
+    with (
+        contextlib.suppress(OSError),
+        _flock_path(state_dir / f".conv_scope_{conv_key}.flock"),
+    ):
+        _atomic_write_json_0600(conv_path, dict(scope_doc))
+
+
+def _is_path_under_dir(raw_path: str, allowed_root: str) -> bool:
+    if not raw_path or not allowed_root:
+        return False
+    norm_root = os.path.normpath(os.path.abspath(allowed_root))
+    norm_target = os.path.normpath(os.path.abspath(raw_path))
+    if norm_target == norm_root:
+        return True
+    prefix = norm_root if norm_root.endswith(os.sep) else (norm_root + os.sep)
+    return norm_target.startswith(prefix)
+
+
+def _is_allowed_mode_write_path(
+    raw_path: str,
+    *,
+    posture: str,
+    artifact_dir: str,
+) -> bool:
+    cleaned = raw_path.strip()
+    if not cleaned or ".." in Path(cleaned).parts:
+        return False
+    norm = cleaned.replace("\\", "/")
+    if _is_path_under_dir(cleaned, "/tmp"):
+        return True
+    if posture == "read_only_workspace":
+        if artifact_dir and _is_path_under_dir(cleaned, artifact_dir):
+            return True
+        if "/.gemini/" in norm and "/brain/" in norm:
+            return True
+    return False
+
+
+def _extract_mcp_tool_for_guard(
+    tool_name: str,
+    tool_args: Mapping[str, Any],
+    event_payload: Mapping[str, Any],
+) -> tuple[str, str]:
+    server_name = str(
+        tool_args.get("ServerName")
+        or tool_args.get("server_name")
+        or event_payload.get("ServerName")
+        or ""
+    ).strip()
+    if tool_name.startswith("mcp__"):
+        parts = tool_name.split("__")
+        if len(parts) >= 3:
+            return parts[1].strip(), parts[-1].strip().lower()
+        return server_name, parts[-1].strip().lower()
+    mcp_tool = ""
+    for src in (tool_args, event_payload):
+        for key in ("ToolName", "tool_name", "toolName", "name"):
+            val = src.get(key)
+            if isinstance(val, str) and val.strip() and val.strip().lower() != "call_mcp_tool":
+                mcp_tool = val.strip().lower()
+                break
+        if mcp_tool:
+            break
+    return server_name, mcp_tool
+
+
+def _build_mode_aware_brief(
+    prompt: str,
+    mode_name: str,
+    posture: str,
+    config: TqrConfig,
+    registry: PackRegistry,
+    state_dir: Path,
+    mw_advisories: list[dict[str, Any]],
+) -> str:
+    """Build a compact <= 1,800-char mode-aware Task Brief for PreInvocation."""
+    from tqr.sdk.bridges import PackBridgeHub
+
+    prompt_low = prompt.lower()
+    prompt_tokens = set(_WORD_TOK_RE.findall(prompt_low))
+    hub = PackBridgeHub(registry)
+
+    matched_chains: list[str] = []
+    for chain in hub.skill_chains():
+        hit = any(kw.lower() in prompt_low for kw in chain.trigger_keywords if kw)
+        if not hit and chain.chain_id.lower() in prompt_low:
+            hit = True
+        if hit:
+            steps = " -> ".join(chain.skills[:5]) if chain.skills else chain.chain_id
+            matched_chains.append(f"{chain.chain_id}: {steps}")
+        if len(matched_chains) >= 2:
+            break
+
+    matched_cmds: list[str] = []
+    for entry in hub.command_advisor():
+        if entry.quarantined:
+            continue
+        tags = {t.lower() for t in entry.tags if t}
+        if (tags & prompt_tokens) or (entry.category and entry.category.lower() in prompt_tokens):
+            matched_cmds.append(f"`{entry.command}`")
+        if len(matched_cmds) >= 3:
+            break
+
+    cap_packs: list[str] = []
+    idx_path = state_dir / "capability_index.json"
+    if idx_path.is_file():
+        idx_doc = _read_json_dict(idx_path)
+        raw_packs = idx_doc.get("packs")
+        if isinstance(raw_packs, list):
+            for rec in raw_packs:
+                if not isinstance(rec, Mapping):
+                    continue
+                rec_modes = rec.get("modes")
+                if isinstance(rec_modes, list) and mode_name in rec_modes:
+                    pname = str(rec.get("name") or "").strip()
+                    if pname and pname not in cap_packs:
+                        cap_packs.append(pname)
+                if len(cap_packs) >= 8:
+                    break
+
+    fsm_seq = " -> ".join(_MODE_FSM_STATES.get(mode_name, _MODE_FSM_STATES["plan"]))
+    parts: list[str] = [
+        f"[{config.identity.display_name} Mode Brief | mode={mode_name} | posture={posture}]",
+        f"FSM: {fsm_seq}",
+    ]
+    if cap_packs:
+        parts.append("Packs: " + ", ".join(cap_packs))
+    if matched_chains:
+        parts.append("Skill chains: " + "; ".join(matched_chains))
+    if matched_cmds:
+        parts.append("Commands: " + ", ".join(matched_cmds))
+    if mode_name == "plan":
+        parts.append(
+            "Mandate: Synthesize skill-chaining + StateFuzz transitions, verify constraints "
+            "read-only, and proactively add high-value omitted safeguards / nice-to-have "
+            "features to the plan."
+        )
+    elif mode_name == "research":
+        parts.append("Mandate: Read-only reconnaissance; use flash tier for >3-file scans.")
+    elif mode_name == "review":
+        parts.append("Mandate: Independent read-only critique; verify Gate-0 and invariants.")
+    elif mode_name == "release":
+        parts.append("Mandate: Dry-run first, allowlist/receipt parity, and rollback readiness.")
+    else:
+        parts.append("Mandate: Test-locked build, Bernstein-disjoint edits, and Gate-0 checks.")
+    for adv in mw_advisories[:2]:
+        msg = str(adv.get("message") or "").strip()
+        if msg:
+            parts.append(msg)
+    parts.append("Switch phase: @plan, @implement, @research, @review, or @release.")
+    return _trim_text(" | ".join(parts), MAX_MODE_BRIEF_CHARS)
+
+
 def _eval_agy_pre_invocation(
     event_payload: dict[str, Any],
     *,
@@ -1746,7 +2112,6 @@ def _eval_agy_pre_invocation(
     fail_closed: bool,
     now_ts: float | None,
 ) -> tuple[dict[str, Any], bool]:
-    del state_dir, conv_key
     inv_num = event_payload.get("invocationNum")
     if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
         return {}, False
@@ -1777,6 +2142,61 @@ def _eval_agy_pre_invocation(
             "injectSteps": [{"errorMessage": {"userMessage": msg}}],
             "terminationBehavior": "terminate",
         }, True
+
+    if _PRECOMPILED_BRIEF_MARKER in prompt:
+        m_mode = _PRECOMPILED_MODE_RE.search(prompt)
+        parsed_mode = _MODE_ALIASES.get((m_mode.group(1) if m_mode else "").lower(), "plan")
+        if parsed_mode == "auto":
+            parsed_mode = _classify_mode_fast(prompt)
+        env_scope = _resolve_env_session_scope(config) or {}
+        scope_doc = dict(env_scope)
+        scope_doc["mode"] = parsed_mode
+        scope_doc["posture"] = str(
+            env_scope.get("posture") or _MODE_POSTURES.get(parsed_mode, "workspace_write_guarded")
+        )
+        scope_doc["source"] = "precompiled"
+        _write_active_conv_scope(state_dir, conv_key, scope_doc)
+        return {}, False
+
+    explicit_mode: str | None = None
+    m_dir = _MODE_DIRECTIVE_RE.match(prompt)
+    if m_dir is not None:
+        raw_mode = _MODE_ALIASES.get(m_dir.group(1).lower(), "auto")
+        explicit_mode = _classify_mode_fast(prompt[m_dir.end() :]) if raw_mode == "auto" else raw_mode
+        env_scope = _resolve_env_session_scope(config) or {}
+        updated_scope: dict[str, Any] = {
+            **env_scope,
+            "mode": explicit_mode,
+            "posture": _MODE_POSTURES.get(explicit_mode, "workspace_write_guarded"),
+            "strict_tools": bool(env_scope.get("strict_tools", False)),
+            "source": "directive",
+        }
+        _write_active_conv_scope(state_dir, conv_key, updated_scope)
+
+    active_scope = _read_active_conv_scope(config, state_dir, conv_key)
+    if explicit_mode is not None or (
+        isinstance(active_scope, dict) and str(active_scope.get("mode") or "") in _MODE_POSTURES
+    ):
+        resolved_mode = explicit_mode or str(active_scope.get("mode") if active_scope else "plan")
+        posture = str(
+            (active_scope or {}).get("posture")
+            or _MODE_POSTURES.get(resolved_mode, "workspace_write_guarded")
+        )
+        brief = _build_mode_aware_brief(
+            prompt,
+            resolved_mode,
+            posture,
+            config,
+            resolved_registry,
+            state_dir,
+            mw_res.advisories,
+        )
+        bounded_brief = _trim_text(brief, min(MAX_MODE_BRIEF_CHARS, effective_cap - 128))
+        return {
+            "injectSteps": [{"systemMessage": {"systemMessage": bounded_brief}}],
+            "terminationBehavior": "",
+        }, False
+
     if _is_complex_initial_prompt(prompt, event_payload):
         advisory = _build_preinvocation_advisory(
             prompt, config, resolved_registry, mw_res.advisories
@@ -1856,8 +2276,66 @@ def _eval_agy_pre_tool_use(
     fail_closed: bool,
     now_ts: float | None,
 ) -> tuple[dict[str, Any], bool]:
-    del state_dir, conv_key
     tool_name, tool_args = _extract_tool_call(event_payload)
+    active_scope = _read_active_conv_scope(config, state_dir, conv_key)
+    if isinstance(active_scope, dict):
+        mode_name = str(active_scope.get("mode") or "")
+        posture = str(active_scope.get("posture") or "")
+        artifact_dir = str(event_payload.get("artifactDirectoryPath") or "")
+
+        if posture in {"strict_read_only", "read_only_workspace"} and tool_name in _MUTATING_TOOLS:
+            targets = _extract_paths(event_payload, tool_args)
+            if not targets or not all(
+                _is_allowed_mode_write_path(p, posture=posture, artifact_dir=artifact_dir)
+                for p in targets
+            ):
+                reason = _trim_text(
+                    f"[{config.identity.display_name} Mode Guard] {tool_name} blocked in "
+                    f"{mode_name} ({posture}) mode. Send @implement to unlock workspace edits.",
+                    min(600, effective_cap - 96),
+                )
+                return {"decision": "deny", "reason": reason}, True
+
+        if posture == "strict_read_only" and tool_name in _COMMAND_TOOLS:
+            cmd_text = _extract_command(event_payload, tool_args)
+            if cmd_text and _MUTATING_CMD_RE.search(cmd_text):
+                reason = _trim_text(
+                    f"[{config.identity.display_name} Mode Guard] Mutating command blocked in "
+                    f"{mode_name} ({posture}) mode. Send @implement to unlock mutations.",
+                    min(600, effective_cap - 96),
+                )
+                return {"decision": "deny", "reason": reason}, True
+
+        if active_scope.get("strict_tools") is True and (
+            tool_name == "call_mcp_tool" or tool_name.startswith("mcp__")
+        ):
+            server_name, mcp_tool = _extract_mcp_tool_for_guard(
+                tool_name, tool_args, event_payload
+            )
+            srv_expected = config.identity.mcp_server_name
+            applies_here = (not server_name) or (srv_expected in server_name)
+            if applies_here and mcp_tool:
+                allowed_core = {
+                    str(x).strip().lower()
+                    for x in (active_scope.get("allowed_core_tools") or ())
+                    if str(x).strip()
+                }
+                allowed_mcp = {
+                    str(x).strip().lower()
+                    for x in (active_scope.get("allowed_mcp_tools") or ())
+                    if str(x).strip()
+                }
+                if (allowed_core or allowed_mcp) and mcp_tool not in (
+                    allowed_core | allowed_mcp | {"harness_status", "gate0_check"}
+                ):
+                    reason = _trim_text(
+                        f"[{config.identity.display_name} Scope Guard] MCP tool '{mcp_tool}' "
+                        f"is outside {mode_name} scope. Switch with @implement/@research or pass "
+                        "--no-strict-tools.",
+                        min(600, effective_cap - 96),
+                    )
+                    return {"decision": "deny", "reason": reason}, True
+
     resolved_registry = get_reg(tool_name)
     if not (
         tool_name in _READ_TOOLS and getattr(resolved_registry, "is_cached_proxy", False)

@@ -5,8 +5,8 @@ Executes four fail-closed verification stages without mutating any repository:
 1. Genome drift verification via `tqr-genesis/scripts/compile_genome.py --check --json`.
 2. ConformanceBench v2 (`verify_conformance.py --strict --suite all`) in both
    bare-stdlib (`python -S`) and full Python modes.
-3. Five-layer `tqr.lifecycle.run_publish_audit` across all 26 public repositories
-   (PASS, 0 findings) and all 11 private quarantined repositories (hard-blocked,
+3. Five-layer `tqr.lifecycle.run_publish_audit` across all 25 public repositories
+   (PASS, 0 findings) and all 12 private quarantined repositories (hard-blocked,
    clean secret/entropy layer, 0 Cyrillic findings).
 4. Live `tqr publish-audit --strict` CLI smoke checks on `tqr-core` (exit 0)
    and the primary quarantined private pack from `packs-private-fleet.factory.yaml`
@@ -51,8 +51,8 @@ sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 _SUBPROCESS_TIMEOUT_SECS = 180
-_EXPECTED_PUBLIC_COUNT = 26
-_EXPECTED_PRIVATE_COUNT = 11
+_EXPECTED_PUBLIC_COUNT = 25
+_EXPECTED_PRIVATE_COUNT = 12
 
 
 def _clean_env() -> dict[str, str]:

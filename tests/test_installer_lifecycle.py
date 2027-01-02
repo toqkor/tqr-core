@@ -1421,6 +1421,34 @@ def test_publish_audit_enforces_private_only_experiences_and_okf_protocol_exempt
     assert rep_pkg.passed is False
     assert any(f.rule_id == "PRIV-TOKEN" for f in rep_pkg.findings)
 
+    # 5. Private fleet listing 'directives' preserves English prose "control directives" while blocking tqr_domain_directives.
+    dir_fleet_yaml = tmp_path / "packs-private-fleet-directives.factory.yaml"
+    dir_fleet_yaml.write_text("metadata:\n  repos:\n    - directives\n", encoding="utf-8")
+
+    dir_prose_repo = tmp_path / "dir-prose-repo"
+    dir_prose_repo.mkdir()
+    (dir_prose_repo / "README.md").write_text("Uses control directives for agent prompts.\n", encoding="utf-8")
+    rep_dir_prose = run_publish_audit(
+        dir_prose_repo,
+        strict=True,
+        require_allowlist=False,
+        private_fleet_path=dir_fleet_yaml,
+    )
+    assert rep_dir_prose.passed is True, rep_dir_prose.findings
+
+    dir_pkg_repo = tmp_path / "dir-pkg-repo"
+    dir_pkg_repo.mkdir()
+    dir_pkg_tok = "_".join(("tqr", "domain", "directives"))
+    (dir_pkg_repo / "README.md").write_text(f"References {dir_pkg_tok} package.\n", encoding="utf-8")
+    rep_dir_pkg = run_publish_audit(
+        dir_pkg_repo,
+        strict=True,
+        require_allowlist=False,
+        private_fleet_path=dir_fleet_yaml,
+    )
+    assert rep_dir_pkg.passed is False
+    assert any(f.rule_id == "PRIV-TOKEN" for f in rep_dir_pkg.findings)
+
 
 def test_okf_v02_v03_stdlib_multiline_self_verify_and_calendar_dates() -> None:
     """P1-5 regression: OKF v0.2/v0.3, stdlib multi-line verified list, date normalization, 9999-99-99."""

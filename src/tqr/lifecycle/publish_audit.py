@@ -366,7 +366,7 @@ def load_private_fleet_digests(private_fleet_path: Path | None) -> dict[str, str
         norm = repo_name.strip().lower()
         if not norm:
             continue
-        if norm in {"okf"}:
+        if norm in {"okf", "directives"}:
             for sep in ("_", "-"):
                 for tier_tok in ("private", "domain"):
                     digests[_sha256_token(f"tqr{sep}{tier_tok}{sep}{norm}")] = f"fleet_pack_{idx:02d}"

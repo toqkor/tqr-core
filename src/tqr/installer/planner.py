@@ -1393,7 +1393,8 @@ def _render_agy_core_router_rule(slug: str, display_name: str) -> str:
         "## Primary Entrypoints\n\n"
         f"- **Core CLI:** `{slug} doctor --json`, `{slug} update --dry-run --json`, `{slug} adapt --dry-run --json`, `{slug} publish-audit --strict --json`, `{slug} gate0 --json`.\n"
         f"- **Tier-0 Maintenance:** `{slug}-maintenance status --json`, `{slug}-maintenance drift --json`, `{slug}-maintenance heal --json`, `{slug}-maintenance intake`, `{slug}-maintenance plugins`, `{slug}-maintenance agy audit --strict --json`.\n"
-        f"- **MCP Server:** `{slug}-mcp` exposes core & dynamic pack tools plus `tqr://` read-only resources.\n\n"
+        f"- **MCP Server:** `{slug}-mcp` exposes core & dynamic pack tools plus `tqr://` read-only resources.\n"
+        f"- **Mode-Scoped Task Briefs:** `{slug}-agy -m <plan|implement|research|review|release|auto> \"<task>\"`, `{slug} prompt -m <mode>`, MCP `maint_prompt_compile`, or in-chat `@plan`/`@implement`/`@research`/`@review`/`@release`.\n\n"
         "## Progressive Disclosure\n\n"
         "- Activate domain-specific `model_decision` rules and on-demand skills only when relevant to the task.\n"
         "- Prefer bounded search and line-windowed reads over dumping large files.\n"
@@ -2433,6 +2434,7 @@ def build_install_plan(
         (selection.mcp_server_name, "tqr.mcp.server", shim_pypath),
         (selection.hook_binary_name, "tqr.hooks.runner", shim_pypath),
         (selection.maintenance_binary_name, "tqr_maintenance.cli", maint_pypath),
+        (selection.agy_launcher_binary_name, "tqr_maintenance.agy_launcher", maint_pypath),
     )
     for binary_name, module_entry, py_entries in shims:
         plan.add(

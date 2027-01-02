@@ -4,6 +4,18 @@ This file records human-facing release milestones for `tqr-core` starting from t
 
 Every entry follows Keep a Changelog grouping (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). Machine-level audit logs stay in generation state files, because operators need scannable release summaries here rather than raw commit dumps.
 
+## [2.6.0] - 2027-01-02
+
+### Added
+
+* **6-Mode Task Posture & Brief Engine (`tqr.hooks.runner`):** Added canonical task modes (`plan`, `implement`, `research`, `review`, `release`, `auto`), `MAX_MODE_BRIEF_CHARS`, `@mode` directive parsing, and `PreToolUse` write/mutation and `SESSION_SCOPE` guards while keeping `tqr-hook` output bounded (`<= 8000` chars).
+* **Per-Session MCP Scoping & Pack Attribution (`tqr.mcp.server`):** Added `TQR_SESSION_SCOPE` per-session tool and resource scoping along with pack-source attribution metadata in MCP responses while preserving the immutable `20` core tools and `13` `tqr://` resources contract.
+* **White-Label `<slug>-agy` Launcher Shim (`tqr.installer`):** Added `<slug>-agy` launcher shim projection across installer presets, planner, and updater alongside existing `tqr`, `tqr-mcp`, `tqr-hook`, and `tqr-maintenance` shims.
+
+### Changed
+
+* **Publish Audit Directives Exemption (`tqr.lifecycle.publish_audit`):** Added public-to-private bare-token digest exemption for directives during strict publish audit verification.
+
 ## [2.5.1] - 2026-12-30
 
 ### Added

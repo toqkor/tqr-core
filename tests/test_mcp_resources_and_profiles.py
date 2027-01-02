@@ -672,3 +672,133 @@ def test_verify_skills_lock_direct_sha256_mapping(tmp_path: Path) -> None:
     res = verify_skills_lock(data_dir)
     assert res["ok"] is True
     assert res["verified_count"] == 1
+
+
+def test_mcp_session_scope_pruning_and_core_uri_preservation(
+    tmp_path: Path, monkeypatch: Any | None = None
+) -> None:
+    import os
+
+    from tqr.sdk.pack_manifest import PackInfo
+
+    _, config = _setup_workspace(tmp_path)
+    registry = PackRegistry(config=config)
+
+    class _PackAlpha:
+        name = "alpha-pack"
+        version = "1.0.0"
+
+        @hookimpl
+        def register_mcp_tools(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "name": "alpha_tool",
+                    "description": "A" * 160,
+                    "inputSchema": {"type": "object", "properties": {}},
+                    "handler": lambda _a: {"ok": True},
+                }
+            ]
+
+        @hookimpl
+        def register_mcp_resources(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "uri": "tqr://alpha/data",
+                    "name": "Alpha Data",
+                    "description": "Alpha resource",
+                    "content": {"ok": True},
+                }
+            ]
+
+    class _PackBeta:
+        name = "beta-pack"
+        version = "1.0.0"
+
+        @hookimpl
+        def register_mcp_tools(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "name": "beta_tool",
+                    "description": "Beta tool description",
+                    "inputSchema": {"type": "object", "properties": {}},
+                    "handler": lambda _a: {"ok": True},
+                }
+            ]
+
+        @hookimpl
+        def register_mcp_resources(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "uri": "tqr://beta/data",
+                    "name": "Beta Data",
+                    "description": "Beta resource",
+                    "content": {"ok": True},
+                }
+            ]
+
+    registry.register_plugin(
+        _PackAlpha(),
+        pack_info=PackInfo(
+            name="alpha-pack",
+            version="1.0.0",
+            protocol="harness-pack/v1.1",
+            tier="public",
+            path=None,
+            private_quarantined=False,
+            allow_public_release=True,
+        ),
+    )
+    registry.register_plugin(
+        _PackBeta(),
+        pack_info=PackInfo(
+            name="beta-pack",
+            version="1.0.0",
+            protocol="harness-pack/v1.1",
+            tier="public",
+            path=None,
+            private_quarantined=False,
+            allow_public_release=True,
+        ),
+    )
+
+    scope_file = tmp_path / "session_scope.json"
+    scope_file.write_text(
+        json.dumps(
+            {
+                "enabled": True,
+                "mode": "plan",
+                "posture": "read_only_workspace",
+                "allowed_packs": ["alpha-pack"],
+                "allowed_core_tools": ["packs_list"],
+                "allowed_mcp_tools": ["alpha_tool"],
+                "compact_descriptions": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    prev = os.environ.get("TQR_SESSION_SCOPE")
+    os.environ["TQR_SESSION_SCOPE"] = str(scope_file)
+    try:
+        scoped_srv = create_mcp_server(config=config, registry=registry, profile="full")
+    finally:
+        if prev is None:
+            os.environ.pop("TQR_SESSION_SCOPE", None)
+        else:
+            os.environ["TQR_SESSION_SCOPE"] = prev
+
+    names = set(scoped_srv.tool_names())
+    assert "alpha_tool" in names
+    assert "beta_tool" not in names
+    assert "packs_list" in names
+    assert "harness_status" in names
+    assert "gate0_check" in names
+    assert "obs_monitor" not in names
+
+    alpha_desc = next(t["description"] for t in scoped_srv.list_tools() if t["name"] == "alpha_tool")
+    assert len(alpha_desc) <= 120
+
+    uris = set(scoped_srv.resource_uris())
+    assert set(CORE_RESOURCE_URIS).issubset(uris)
+    assert "tqr://alpha/data" in uris
+    assert "tqr://beta/data" not in uris

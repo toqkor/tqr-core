@@ -347,6 +347,7 @@ def _plan_shim_refresh(
         (resolved_cfg.identity.mcp_server_name, "tqr.mcp.server", shim_pypath),
         (resolved_cfg.identity.hook_binary_name, "tqr.hooks.runner", shim_pypath),
         (f"{slug}-maintenance", "tqr_maintenance.cli", maint_pypath),
+        (f"{slug}-agy", "tqr_maintenance.agy_launcher", maint_pypath),
     )
     shims_to_write: list[tuple[Path, str, str]] = []
     for binary_name, module_entry, py_entries in shim_specs:

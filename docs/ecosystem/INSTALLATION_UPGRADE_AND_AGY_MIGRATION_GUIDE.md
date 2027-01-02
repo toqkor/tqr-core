@@ -658,7 +658,7 @@ curl -sS "http://<bind_host>:8010/health"
 `tqr-maintenance` mounts top-level `tqr export` for zero-leakage distribution:
 
 ```bash
-# List portable profiles, 11 public domains, and 12 starter batteries
+# List portable profiles, 10 public domains, and 12 starter batteries
 tqr export portable --list-modules --json
 
 # Export anonymized 100%-English agent-pack-YYYY.MM.DD.N.tar.gz bundle

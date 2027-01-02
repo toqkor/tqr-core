@@ -37,6 +37,7 @@ paths = [
   "docs/ecosystem/MULTI_MACHINE_PRIVATE_GATEWAY_AND_COMPUTE_GUIDE.md",
   "docs/ecosystem/OBSERVABILITY_SELF_HEALING_AND_EVOLUTION_GUIDE.md",
   "docs/ecosystem/TROUBLESHOOTING_AND_DEBUGGING.md",
+  "docs/ecosystem/ZERO_EGRESS_STATIC_WEB_AND_CROSS_RUNTIME_VERIFICATION_GUIDE.md",
   "examples/01_custom_brand_dry_run.py",
   "examples/02_minimal_pack_plugin.py",
   "examples/03_profile_switch_and_doctor.py",

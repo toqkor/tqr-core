@@ -1,6 +1,6 @@
 # tqr-core
 
-[![Version: 2.5.0](https://img.shields.io/badge/version-2.5.0-blue.svg)](CHANGELOG.md)
+[![Version: 2.6.0](https://img.shields.io/badge/version-2.6.0-blue.svg)](CHANGELOG.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Runtime Deps: 1 (pluggy)](https://img.shields.io/badge/dependencies-1%20(pluggy)-10b981.svg)](#quickstart-in-60-seconds)
@@ -18,7 +18,7 @@ Monolithic agent workspaces mix private domain logic, credentials, and personal 
 
 ---
 
-## Purpose and Target Use Cases (`v2.5.0`)
+## Purpose and Target Use Cases (`v2.6.0`)
 
 1. **Zero-Domain Open-Core Separation (`67` Python Modules, `24` `@hookspec` Contracts):** Core holds zero hardcoded plugin literals and requires only `pluggy>=1.5.0`. External `catalog.toml` manifests and `tqr.plugins.manager` mount packs, codecs, and lifecycle hooks dynamically.
 
@@ -41,7 +41,7 @@ Monolithic agent workspaces mix private domain logic, credentials, and personal 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for trade-off rationale, or [docs/SPECIFICATION.md](docs/SPECIFICATION.md) for normative contracts.
 
 ```text
-  ~/src/<slug>/<slug>-core/ (Hexagonal Zero-Domain Microkernel, v2.5.0)
+  ~/src/<slug>/<slug>-core/ (Hexagonal Zero-Domain Microkernel, v2.6.0)
         |
         +--> Flat XDG Hub (~/.config/<slug>/) & 4 SQLite WAL DBs (logs, audit, monitoring, evolution)
         |      |-- identity.toml | config.toml | conf.d/*.toml | profiles/*.toml | packs.lock

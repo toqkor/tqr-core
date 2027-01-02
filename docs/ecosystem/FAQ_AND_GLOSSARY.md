@@ -10,7 +10,7 @@ Shared terminology prevents drift across 37 independent repositories. When two p
 
 ### 1. Why does `~/src/tqr/` stay outside Git?
 
-Omitting a parent `.git` directory lets all 37 child repositories (`tqr-core/`, `tqr-genesis/`, `tqr-maintenance/`, 12 batteries, 12 public packs, 10 private packs) keep independent histories. Operators still avoid flat sibling clutter inside `~/src/` because [WORKSPACE.toml](../WORKSPACE.toml), `docs/`, `ci/`, and `tests_runtime/` organize the entire workspace.
+Omitting a parent `.git` directory lets all 37 child repositories (`tqr-core/`, `tqr-genesis/`, `tqr-maintenance/`, 12 batteries, 10 public packs, 12 private packs) keep independent histories. Operators still avoid flat sibling clutter inside `~/src/` because [WORKSPACE.toml](../WORKSPACE.toml), `docs/`, `ci/`, and `tests_runtime/` organize the entire workspace.
 
 ### 2. Why use flat single-level XDG (`~/.config/tqr/`) instead of nested folders?
 

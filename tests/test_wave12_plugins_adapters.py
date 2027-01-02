@@ -486,7 +486,7 @@ def test_native_agy_plugin_bundle_and_full_kilo_adapter(tmp_path: Path) -> None:
             "license": "MIT",
             "logo": "assets/logo.svg",
             "name": "tqr",
-            "version": "2.5.1",
+            "version": "2.6.0",
         }
         assert (pdir / "assets" / "logo.svg").is_file()
         assert len((pdir / "assets" / "logo.svg").read_bytes()) < 2048
